@@ -142,9 +142,31 @@ frecce per scorrere avanti e indietro.
 
 ### 4.4 Ordinamento e filtri colonna
 
-La tabella supporta ordinamento e filtraggio nativo:
-- Clicca sull'intestazione di una colonna per **ordinare** (asc/desc)
-- Usa i controlli nativi della tabella per **filtrare per testo** sulle colonne testuali
+Clicca sull'intestazione di una colonna per **ordinare** (asc/desc). Dal menu
+della colonna (⋮) puoi anche **filtrare**:
+
+| Colonna | Filtri disponibili |
+|---------|--------------------|
+| **Tipologia**, **Variante** | contiene · uguale a · è uno di |
+| **Attrezzi** | contiene · uguale a · è uno di (cerca sui singoli attrezzi) |
+| **Piano di Movimento** | è uno di (selezione multipla) |
+| **Difficoltà** | ≥ · = |
+| **Livello** | è uno di — disponibile solo per gli istruttori CTS |
+
+Le ricerche testuali non distinguono maiuscole e accenti. **Descrizione**,
+**Setup** e **Immagini** non sono filtrabili; per Aree Di Lavoro e Body Target
+si usano i pannelli dedicati sopra la tabella (vedi sezione 5).
+
+### 4.5 Paginazione
+
+La tabella mostra gli esercizi a pagine, non tutti insieme. In fondo alla
+tabella trovi il selettore del numero di righe per pagina (10, 25, 50, 100) e
+le frecce per spostarti tra le pagine.
+
+> Ordinamento, filtri e paginazione lavorano sull'**intero catalogo**, non solo
+> sulla pagina che stai vedendo: filtrando per "Attrezzi contiene tappeto"
+> ottieni tutti gli esercizi che lo usano, ovunque si trovino. Cambiando un
+> filtro o l'ordinamento si torna automaticamente alla prima pagina.
 
 ---
 
@@ -316,6 +338,12 @@ Se ci sono errori di validazione, compaiono avvisi rossi in alto a sinistra con 
 ## 7. Modifica di un esercizio
 
 Per modificare un esercizio esistente, clicca il pulsante **✎** sulla riga corrispondente nella tabella. Si apre lo stesso form di inserimento, precompilato con i dati attuali.
+
+> **Avviso "Altri utenti hanno già modificato questo esercizio"**: compare
+> all'apertura del form quando qualcun altro ha una proposta di modifica ancora
+> in attesa di approvazione. In quel caso i valori che vedi **includono già le
+> sue modifiche**: quello che salvi diventa un'unica proposta che le comprende
+> entrambe.
 
 ### 7.1 Comportamento in base allo stato
 

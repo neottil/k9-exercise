@@ -6,7 +6,14 @@ import Box from "@mui/material/Box";
 import IconButton from "@mui/material/IconButton";
 import EditIcon from "@mui/icons-material/Edit";
 import VisibilityIcon from "@mui/icons-material/Visibility";
-import { GridColDef, GridColumnHeaderParams, GridRenderCellParams } from "@mui/x-data-grid";
+import {
+  GridColDef,
+  GridColumnHeaderParams,
+  GridRenderCellParams,
+  getGridNumericOperators,
+  getGridSingleSelectOperators,
+  getGridStringOperators,
+} from "@mui/x-data-grid";
 import { NavigateFunction } from "react-router-dom";
 import { Exercise } from "../../interfaces/exerciseInterfaces";
 import WorkingAreaTable from "./WorkingAreaTable";
@@ -23,6 +30,22 @@ export const renderHeader = (params: GridColumnHeaderParams) => (
 // fragment è sufficiente a segnalare che children non è undefined.
 const noTooltip = ({ value }: GridRenderCellParams) => <>{value}</>;
 
+// ─── Operatori di filtro ─────────────────────────────────────────────────────
+// Con filterMode="server" il DataGrid non applica più nulla da solo: si limita
+// a produrre un GridFilterModel che il server traduce in query Mongo. Gli
+// operatori offerti qui devono quindi corrispondere esattamente a quelli che
+// il server sa tradurre (FILTERABLE_COLUMNS in server/src/utils/gridQuery.ts):
+// lasciare quelli di default significherebbe offrire all'utente voci di menu
+// ("inizia con", "non contiene") che non filtrano nulla.
+
+const pickOps = <T extends { value: string }>(ops: T[], allowed: string[]): T[] =>
+  ops.filter((op) => allowed.includes(op.value));
+
+const textOperators = pickOps(getGridStringOperators(), ["contains", "equals", "isAnyOf"]);
+const anyOfOnly = pickOps(getGridStringOperators(), ["isAnyOf"]);
+const numberOperators = pickOps(getGridNumericOperators(), [">=", "="]);
+const singleSelectAnyOf = pickOps(getGridSingleSelectOperators(), ["isAnyOf"]);
+
 const id: GridColDef = {
   field: "id",
   headerName: "Id",
@@ -35,6 +58,7 @@ const type: GridColDef = {
   headerName: "Tipologia",
   headerClassName: "super-app-theme--header",
   renderHeader,
+  filterOperators: textOperators,
   minWidth: 110,
   flex: 0.1,
 };
@@ -124,6 +148,7 @@ const variant: GridColDef = {
   headerClassName: "super-app-theme--header",
   renderHeader,
   renderCell: noTooltip,
+  filterOperators: textOperators,
   minWidth: 110,
   flex: 0.1,
 };
@@ -131,6 +156,9 @@ const variant: GridColDef = {
 const description: GridColDef = {
   field: "description",
   sortable: false,
+  // Testo lungo e libero: un filtro per uguaglianza non serve a nessuno e uno
+  // per sottostringa sarebbe di fatto una ricerca full-text, fuori scope.
+  filterable: false,
   headerName: "Descrizione",
   headerClassName: "super-app-theme--header",
   renderHeader,
@@ -142,6 +170,9 @@ const description: GridColDef = {
 const tools: GridColDef = {
   field: "tools",
   sortable: false,
+  // Campo array: Mongo applica la condizione elemento per elemento, quindi
+  // "contiene"/"uguale a" hanno il significato atteso senza codice dedicato.
+  filterOperators: textOperators,
   headerName: "Attrezzi",
   headerClassName: "super-app-theme--header",
   renderHeader,
@@ -157,6 +188,7 @@ const tools: GridColDef = {
 const setup: GridColDef = {
   field: "setup",
   sortable: false,
+  filterable: false,
   headerName: "Setup",
   headerClassName: "super-app-theme--header",
   renderHeader,
@@ -192,6 +224,9 @@ const bodyTargets: GridColDef = {
 const movementPlan: GridColDef = {
   field: "movementPlan",
   sortable: false,
+  // Insieme chiuso di valori (Mediano/Trasverso/Dorsale): il solo "è uno di"
+  // copre ogni ricerca sensata, e restituisce una selezione multipla.
+  filterOperators: anyOfOnly,
   headerName: "Piano di Movimento",
   headerClassName: "super-app-theme--header",
   renderHeader,
@@ -203,17 +238,36 @@ const movementPlan: GridColDef = {
 
 const difficultyLevel: GridColDef = {
   field: "difficultyLevel",
+  type: "number",
   headerName: "Difficoltà",
   headerClassName: "super-app-theme--header",
   renderHeader,
   renderCell: noTooltip,
+  // ">=" è l'operatore utile ("almeno questa difficoltà"), "=" quello esatto:
+  // gli stessi due già usati dai filtri Area/Body target.
+  filterOperators: numberOperators,
   // Contenuto: una sola cifra (0-5) → larghezza fissa, l'header va a capo
   // grazie a renderHeader (whiteSpace: pre-wrap) quindi non serve spazio extra.
   width: 76,
 };
 
-export const instructorLevel: GridColDef = {
+/**
+ * Colonna "Livello". Filtrabile solo dai CTS: un istruttore BSS vede per
+ * definizione i soli esercizi BSS, quindi il filtro sarebbe un no-op — e
+ * lasciarglielo suggerirebbe che esista un modo di vedere anche gli altri.
+ * Il server scarta comunque il filtro per chi non è CTS: qui si evita solo di
+ * offrirlo, non è questo il controllo che conta.
+ */
+export const createInstructorLevelColumn = (isCTS: boolean): GridColDef => ({
+  ...instructorLevel,
+  filterable: isCTS,
+});
+
+const instructorLevel: GridColDef = {
   field: "instructorLevel",
+  type: "singleSelect",
+  valueOptions: ["BSS", "CTS"],
+  filterOperators: singleSelectAnyOf,
   headerName: "Livello",
   headerClassName: "super-app-theme--header",
   renderHeader,

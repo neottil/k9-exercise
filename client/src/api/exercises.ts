@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Luca Neotti
 // Licensed under the Elastic License v2.0 — see LICENSE for details.
 
+import type { GridFilterModel, GridSortModel } from "@mui/x-data-grid";
 import { Exercise } from "../interfaces/exerciseInterfaces";
 import type { NewExercise, PendingItem } from "../interfaces/adminInterfaces";
 import { Filters, NumFilterWithOp, WorkingAreaFilters, BodyTargetFilters } from "../interfaces/filterInterfaces";
@@ -24,7 +25,27 @@ const appendFilterGroup = (
   }
 };
 
-export const listExercises = async (filters?: Filters): Promise<Exercise[]> => {
+export interface ExerciseQuery {
+  filters?: Filters;
+  page: number;
+  pageSize: number;
+  sortModel?: GridSortModel;
+  filterModel?: GridFilterModel;
+}
+
+export interface ExercisePage {
+  rows: Exercise[];
+  /** Totale dei risultati che passano il filtro, non della pagina: serve al footer del DataGrid. */
+  total: number;
+}
+
+export const listExercises = async ({
+  filters,
+  page,
+  pageSize,
+  sortModel,
+  filterModel,
+}: ExerciseQuery): Promise<ExercisePage> => {
   const params = new URLSearchParams();
 
   if (filters) {
@@ -32,16 +53,45 @@ export const listExercises = async (filters?: Filters): Promise<Exercise[]> => {
     appendFilterGroup("bodyTarget", filters.bodyTarget, params);
   }
 
-  const query = params.toString();
-  const res = await apiFetch(`${BASE_URL}${query ? `?${query}` : ""}`);
+  params.set("skip", String(page * pageSize));
+  params.set("limit", String(pageSize));
+
+  // Il DataGrid ammette più criteri di ordinamento, il server ne applica uno:
+  // la UI, senza multi-sort abilitato, non ne produce comunque più di uno.
+  const sort = sortModel?.[0];
+  if (sort?.sort) {
+    params.set("sortField", sort.field);
+    params.set("sortDir", sort.sort);
+  }
+
+  // Il filter model viaggia come JSON: è una struttura annidata, e il server
+  // la valida comunque campo per campo contro la propria whitelist.
+  if (filterModel?.items?.length) {
+    params.set("filter", JSON.stringify(filterModel));
+  }
+
+  const res = await apiFetch(`${BASE_URL}?${params.toString()}`);
   if (!res.ok) throw await apiError(res, "Errore nel recupero degli esercizi");
   return res.json();
 };
 
-export const getExercise = async (id: string): Promise<Exercise> => {
+export interface ExerciseWithChanges {
+  exercise: Exercise;
+  /**
+   * Utenti diversi da chi sta aprendo il form che hanno già una proposta di
+   * modifica aperta su questo esercizio. Vuoto nel caso normale.
+   */
+  otherContributors: string[];
+}
+
+export const getExercise = async (id: string): Promise<ExerciseWithChanges> => {
   const res = await apiFetch(`${BASE_URL}/${id}/changes`);
   if (!res.ok) throw await apiError(res, `Errore nel recupero dell'esercizio con id: ${id}`);
-  return res.json();
+  // `otherContributors` è un metadato della risposta, non un campo
+  // dell'esercizio: va tolto qui, così il form non se lo ritrova nel payload
+  // che rispedisce in PUT.
+  const { otherContributors = [], ...exercise } = await res.json();
+  return { exercise: exercise as Exercise, otherContributors };
 };
 
 // Costruisce il FormData multipart: l'esercizio come JSON nel campo "exercise"

@@ -16,9 +16,10 @@ Per la descrizione del progetto e il setup produzione completo vedere [README.md
 7. [Infrastruttura in produzione](#infrastruttura-in-produzione)
 8. [Sistema di notifiche](#sistema-di-notifiche)
 9. [Storico modifiche e audit](#storico-modifiche-e-audit)
-10. [Gestione immagini esercizi (minIO)](#gestione-immagini-esercizi-minio)
-11. [Comandi pulizia registry git](#Comandi-pulizia-registry-git)
-12. [Integrazione con WordPress](#integrazione-con-wordpress)
+10. [Lista esercizi: paginazione e filtri](#lista-esercizi-paginazione-e-filtri)
+11. [Gestione immagini esercizi (minIO)](#gestione-immagini-esercizi-minio)
+12. [Comandi pulizia registry git](#Comandi-pulizia-registry-git)
+13. [Integrazione con WordPress](#integrazione-con-wordpress)
 
 ---
 
@@ -141,7 +142,8 @@ Gli indici **non** si creano con uno script manuale: sono dichiarati negli schem
 | Collection | Indice | Tipo | Dove | Serve a |
 |---|---|---|---|---|
 | `exercises` | `{ state: 1, lastNotifiedAt: 1 }` | composto | [Exercise.ts](server/src/models/Exercise.ts) | Query admin `GET /pending` e `GET /to-approve` (prefisso `state`) e le `updateMany` del job notify (`state` + range su `lastNotifiedAt`) |
-| `exercises` | `{ type: 1, variant: 1 }` | `unique` parziale | [Exercise.ts](server/src/models/Exercise.ts) | Impedisce due esercizi con stessa tipologia + variante. `partialFilterExpression` su `state ∈ {TO_APPROVE, APPROVED, PENDING_UPDATE}`: i `REJECTED` sono esclusi e non bloccano la ri-creazione dello stesso combo |
+| `exercises` | `{ type: 1, variant: 1 }` | `unique` parziale, collation `it` | [Exercise.ts](server/src/models/Exercise.ts) | Impedisce due esercizi con stessa tipologia + variante. `partialFilterExpression` su `state ∈ {TO_APPROVE, APPROVED, PENDING_UPDATE}`: i `REJECTED` sono esclusi e non bloccano la ri-creazione dello stesso combo. La collation rende il vincolo case/accent-insensitive: "Nose touch" e "nose touch" sono lo stesso esercizio |
+| `exercises` | `{ type: 1, difficultyLevel: 1, variant: 1 }` | composto, collation `it` | [Exercise.ts](server/src/models/Exercise.ts) | Ordinamento di default della lista paginata `GET /`: senza, ogni cambio pagina rifarebbe sort in memoria sull'intero risultato |
 | `exercisechanges` | `{ exerciseId: 1 }` | `unique` parziale | [ExerciseChange.ts](server/src/models/ExerciseChange.ts) | Tutte le lookup sul change doc (`findOne`/`findOneAndUpdate` per `exerciseId`). `partialFilterExpression` su `state: "PENDING"`: garantisce **una sola modifica in attesa** per esercizio, senza impedire che restino i documenti già risolti (storico, vedi sotto) |
 | `k9_users` | `{ email: 1 }` | `unique` | [User.ts](server/src/models/User.ts) | Login per email (creato implicitamente da `unique: true`) |
 | tutte | `{ _id: 1 }` | default | — | Creato automaticamente da MongoDB |
@@ -154,12 +156,22 @@ Gli indici **non** si creano con uno script manuale: sono dichiarati negli schem
 
   > **Requisito versione**: `partialFilterExpression` con `$in` richiede MongoDB recente (Atlas ≥ 6.0). Se la creazione dell'indice fallisce all'avvio (errore loggato), verificare la versione del cluster.
 
-- **`GET /` (lista esercizi) non è indicizzata di proposito.** Filtra `state ∈ {APPROVED, PENDING_UPDATE}`, predicato poco selettivo (la maggior parte degli esercizi è `APPROVED`), e applica filtri opzionali su `workingArea.*`/`bodyTarget.*` con il pattern `$or: [{campo: null}, …]` che è di fatto non indicizzabile. Su un volume atteso di **400-1000 esercizi** il `COLLSCAN` è nell'ordine del sotto-millisecondo: indicizzarla non darebbe alcun beneficio. Se il dataset crescesse di un ordine di grandezza, andrebbe rivisto il pattern `$or-null` per renderla indicizzabile.
+- **`GET /` è indicizzata sull'ordinamento, non sul filtro.** Il predicato (`state ∈ {APPROVED, PENDING_UPDATE}`, più i filtri `$or: [{campo: null}, …]` su `workingArea.*`/`bodyTarget.*`) resta di fatto non indicizzabile e su **400-1000 esercizi** il `COLLSCAN` è sotto il millisecondo. Con la paginazione server-side cambia però il peso dell'*ordinamento*: ogni pagina rifà `sort` prima di `skip`, e un sort in memoria ha un tetto duro di 32 MB. Da qui l'indice `{ type, difficultyLevel, variant }`.
+
+- **Collation e indici vanno in coppia.** Un indice con collation è usabile **solo** da query che dichiarano la stessa collation, e viceversa. `GET /` applica `IT_COLLATION` (esportata da [Exercise.ts](server/src/models/Exercise.ts)) — è ciò che rende l'ordinamento alfabetico italiano e il filtro `equals` insensibili a maiuscole e accenti. Ordinando per una colonna diversa da quella di default (es. `variant` da sola) l'indice non copre più il sort e si torna in memoria: accettabile a questi volumi.
 
 ### Aggiungere o modificare un indice
 
 1. Dichiararlo nello schema corrispondente in `server/src/models/` (`Schema.index({...})` oppure `unique: true` sul campo).
 2. Riavviare il server: Mongoose crea il nuovo indice in automatico.
+
+> **Cambiare le *opzioni* di un indice esistente non è automatico.** `autoIndex` crea solo gli indici mancanti: se un indice con lo stesso nome esiste già con opzioni diverse (è il caso di `{ type, variant }`, a cui è stata aggiunta la collation), `createIndex` fallisce con `IndexOptionsConflict` e l'errore viene solo loggato all'avvio — l'indice resta quello vecchio. Va eliminato a mano una volta per ambiente:
+>
+> ```js
+> db.exercises.dropIndex("type_1_variant_1")
+> ```
+>
+> Al riavvio successivo Mongoose lo ricrea con la collation corretta.
 
 > **Indici `unique` su collection con dati esistenti**: se ci sono già documenti che violano il vincolo (es. `exerciseId` duplicati), la creazione dell'indice fallisce e l'errore viene loggato all'avvio. Bonificare i duplicati prima di introdurre un indice `unique`.
 
@@ -204,8 +216,8 @@ server/test/
 │   ├── db.ts             # connette mongoose a un DB dedicato per file di test, pulizia tra i test
 │   ├── fixtures.ts        # createExercise()
 │   └── authClient.ts      # loginAs(app, overrides) — vero login via GET /api/auth/wp-callback (JWT firmato con K9_JWT_SECRET)
-├── unit/                  # requireAuth, requireDbReady, buildMongoFilter, computeDiff
-└── api/                   # supertest contro createApp() — liste/filtri, create+409, approve/reject, PUT+transazioni, storico modifiche, audit, auth
+├── unit/                  # requireAuth, requireDbReady, buildMongoFilter, computeDiff, traduzione GridFilterModel
+└── api/                   # supertest contro createApp() — liste/paginazione/filtri, create+409, approve/reject, PUT+transazioni, storico modifiche, audit, auth
 ```
 
 Un solo container Mongo per l'intera suite (avviato una volta in
@@ -845,6 +857,11 @@ Dettagli che rendono il meccanismo corretto:
   cronologico e deduplicato degli utenti che ci hanno messo mano. Il pannello
   admin li mostra tutti — attribuire la modifica al solo ultimo intervenuto
   nasconderebbe il lavoro di chi l'ha aperta.
+- **`GET /:id/changes` espone `otherContributors`**: gli utenti *diversi da chi
+  sta aprendo il form* che hanno già una proposta aperta sull'esercizio. Il form
+  parte dai valori con le modifiche in attesa già applicate, quindi senza
+  quell'avviso ("Altri utenti hanno già modificato questo esercizio") si
+  crederebbe di partire dalla versione approvata.
 - **Un campo assente dal payload non è una modifica**: `computeDiff` lo salta.
   Senza quel controllo i campi array (`tools`, `movementPlan`), che Mongoose
   valorizza a `[]`, differirebbero sempre da `undefined` e produrrebbero un diff
@@ -880,6 +897,84 @@ Dettagli che rendono il meccanismo corretto:
 > (`{ state: { $in: ["PENDING", "SUPERSEDED"] } }`): un `deleteMany({ exerciseId })`
 > nudo distruggerebbe anche lo storico delle catene già risolte sullo stesso
 > esercizio.
+
+---
+
+## Lista esercizi: paginazione e filtri
+
+`GET /api/exercises` è paginata, filtrata e ordinata **lato server**. Il client
+non riceve più l'intero catalogo: il DataGrid si limita alla UI e ogni
+interazione (cambio pagina, filtro di colonna, ordinamento) diventa una query.
+
+### Contratto
+
+| Query param | Significato |
+|---|---|
+| `skip`, `limit` | Finestra di risultati. `limit` ha un massimo di 100 e un default di 25: il client non può chiedere tutto in un colpo solo |
+| `sortField`, `sortDir` | Ordinamento, whitelist di campi. Fuori whitelist o assente → ordinamento di default |
+| `filter` | `GridFilterModel` di MUI serializzato in JSON |
+| `workingArea.*`, `bodyTarget.*` | Filtri del pannello StatBars, invariati |
+
+Risposta: `{ rows, total }`. `total` è il numero di risultati che passano il
+filtro (non della pagina) e serve al DataGrid per disegnare il footer; si paga
+una `countDocuments` con lo **stesso** filtro accanto alla `find`.
+
+### Traduzione del filter model
+
+La traduzione vive in [gridQuery.ts](server/src/utils/gridQuery.ts). Nulla che
+arrivi dal client viene usato come chiave o come operatore Mongo: campi e
+operatori escono da una whitelist statica, i numeri passano per `parseFloat`, le
+stringhe usate in `$regex` sono messe in escape.
+
+| Colonna | Tipo | Operatori |
+|---|---|---|
+| `type`, `variant` | testo | `contains`, `equals`, `isAnyOf` |
+| `tools` | array | `contains`, `equals`, `isAnyOf` |
+| `movementPlan` | array | `isAnyOf` |
+| `difficultyLevel` | numero | `>=`, `=` |
+| `instructorLevel` | enum BSS/CTS | `isAnyOf` |
+
+`description`, `setup` e `images` non sono filtrabili; `workingArea`/`bodyTarget`
+hanno i propri filtri dedicati. Sui campi array non serve codice specifico:
+Mongo applica la condizione elemento per elemento, quindi `{ tools: "X" }`
+matcha se l'array contiene `X`.
+
+Un item con campo o operatore non riconosciuto viene **scartato in silenzio**,
+mai rifiutato con 400: una versione futura di MUI che introducesse un operatore
+nuovo non deve rompere la griglia.
+
+> **La whitelist va rispecchiata nella UI.** Gli operatori offerti da ogni
+> colonna sono limitati in [columnsDef.tsx](client/src/components/ExerciseTable/columnsDef.tsx)
+> agli stessi della tabella sopra. Con `filterMode="server"` il DataGrid non
+> applica più nulla da solo: lasciare gli operatori di default significherebbe
+> offrire voci di menu ("inizia con", "non contiene") che non filtrano niente.
+
+### Dettagli che rendono il meccanismo corretto
+
+- **Una sola sorgente di verità sulla visibilità.** Un CTS vede tutto, chiunque
+  altro vede solo `instructorLevel: "BSS"` — uguaglianza secca, resa possibile
+  da `instructorLevel` `required` con default `BSS` sul model. Un utente non CTS
+  non può filtrare per livello: l'item viene scartato lato server, non solo
+  nascosto nella UI.
+- **Tutte le condizioni convivono dentro un unico `$and`.** Comporle per spread
+  sull'oggetto radice farebbe collidere le chiavi — un `$or` prodotto dal filter
+  model sovrascriverebbe silenziosamente il `$or` di un'altra sorgente, incluso
+  quello della visibilità per livello. È coperto da un test dedicato.
+- **`skip`/`limit` richiedono un ordine totale.** L'ordinamento di default
+  (`type`, `difficultyLevel`, `variant`) lo è già, grazie all'unique parziale su
+  `{ type, variant }`. Gli ordinamenti scelti dall'utente no (`instructorLevel`
+  ha due soli valori), quindi ricevono un tiebreaker su `_id`: senza, la stessa
+  riga può comparire su due pagine e un'altra sparire. Il tiebreaker **non** va
+  aggiunto al default, che perderebbe la copertura dell'indice.
+- **La pagina si resetta a 0** ad ogni cambio di filtro o ordinamento
+  ([FiltersContext](client/src/contexts/FiltersContext.tsx)), altrimenti si resta
+  su pagina 7 di un risultato che ora ne ha 2 e la griglia appare vuota.
+- **`rowCount` non torna mai indefinito**: è tenuto in stato in
+  [View](client/src/components/View/index.tsx) e aggiornato solo in caso di
+  successo, altrimenti il DataGrid resetterebbe la pagina ad ogni fetch.
+- **Vince sempre l'ultima richiesta partita.** Filtro, ordinamento e pagina
+  generano fetch ravvicinate: un contatore di richiesta scarta le risposte
+  arrivate fuori ordine.
 
 ---
 

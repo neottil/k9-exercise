@@ -18,7 +18,7 @@ import ExerciseForm from "./ExerciseForm";
 const Insert = () => {
   const navigate = useNavigate();
   const { id } = useParams();
-  const { showSuccess, showError, showErrors } = useNotification();
+  const { showSuccess, showError, showErrors, showWarning } = useNotification();
 
   const [exerciseToSave, setExerciseToSave] = useState<Exercise>(deepCopy(defaultExercise));
   const [newImages, setNewImages] = useState<File[]>([]);
@@ -26,19 +26,30 @@ const Insert = () => {
   const [fetchLoading, setFetchLoading] = useState<boolean>(!!id);
   const [fetchError, setFetchError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!id) return;
+  // Il form parte dall'esercizio con le modifiche in attesa già applicate: se
+  // quelle modifiche sono di altri, chi sta per intervenire deve saperlo, o
+  // crederebbe di partire dalla versione approvata.
+  const loadExercise = useCallback((exerciseId: string) => {
     setFetchLoading(true);
     setFetchError(null);
-    getExerciseApi(id)
-      .then((data) => setExerciseToSave(data))
+    getExerciseApi(exerciseId)
+      .then(({ exercise, otherContributors }) => {
+        setExerciseToSave(exercise);
+        if (otherContributors.length > 0) {
+          showWarning("Altri utenti hanno già modificato questo esercizio");
+        }
+      })
       .catch((err) => {
         console.error("Errore nel recupero dell'esercizio", err);
         setFetchError("Impossibile caricare i dati dell'esercizio. Verifica la connessione e riprova.");
       })
       .finally(() => setFetchLoading(false));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id]);
+  }, [showWarning]);
+
+  useEffect(() => {
+    if (!id) return;
+    loadExercise(id);
+  }, [id, loadExercise]);
 
   const updateExerciseToSave = useCallback((name: string, value: string | string[] | number) => {
     setExerciseToSave((prevState) => {
@@ -135,14 +146,7 @@ const Insert = () => {
     <DataLoader
       loading={fetchLoading}
       error={fetchError}
-      onRetry={id ? () => {
-        setFetchLoading(true);
-        setFetchError(null);
-        getExerciseApi(id)
-          .then((data) => setExerciseToSave(data))
-          .catch(() => setFetchError("Impossibile caricare i dati dell'esercizio."))
-          .finally(() => setFetchLoading(false));
-      } : undefined}
+      onRetry={id ? () => loadExercise(id) : undefined}
       minHeight={400}
     >
       <Box sx={{ m: 1 }}>

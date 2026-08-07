@@ -14,10 +14,11 @@ import Box from "@mui/material/Box";
 
 import { Exercise } from "../../interfaces/exerciseInterfaces";
 import { useFilters } from "../../contexts/FiltersContext";
+import { useAuth } from "../../contexts/AuthContext";
 import {
   createTypeColumn,
   createImagesColumn,
-  instructorLevel as instructorLevelCol,
+  createInstructorLevelColumn,
   variant,
   description,
   tools,
@@ -31,6 +32,8 @@ import ImagesModal from "./ImagesModal";
 
 interface ExerciseTableProps {
   rows: Array<Exercise>;
+  /** Totale dei risultati filtrati, non delle righe ricevute: guida il footer. */
+  rowCount: number;
   loading: boolean;
   error: boolean;
 }
@@ -42,9 +45,9 @@ const StyledTableContainer = styled(Box)(({ theme }) => ({
 }));
 
 // Colonne statiche — definite fuori dal componente, non ri-create ad ogni render.
-// "type" (con bottone edit) e "images" sono create tramite factory in columnsDef.tsx.
+// "type" (con bottone edit), "images" e "instructorLevel" sono create tramite
+// factory in columnsDef.tsx.
 const staticColumns: GridColDef[] = [
-  instructorLevelCol,
   variant,
   description,
   tools,
@@ -57,9 +60,15 @@ const staticColumns: GridColDef[] = [
 
 const autosizeOptions: GridAutosizeOptions = { includeOutliers: true };
 
-const ExerciseTable = ({ rows, loading, error }: ExerciseTableProps) => {
+const ExerciseTable = ({ rows, rowCount, loading, error }: ExerciseTableProps) => {
   const navigate = useNavigate();
-  const { dataGridState, setDataGridFilterModel, setDataGridSortModel } = useFilters();
+  const { user } = useAuth();
+  const {
+    dataGridState,
+    setDataGridFilterModel,
+    setDataGridSortModel,
+    setDataGridPaginationModel,
+  } = useFilters();
 
   // Riga selezionata: usata su touch per mostrare il bottone edit al tap
   const [selectedRowId, setSelectedRowId] = useState<string | null>(null);
@@ -71,10 +80,15 @@ const ExerciseTable = ({ rows, loading, error }: ExerciseTableProps) => {
   const typeWithEdit = useMemo(() => createTypeColumn(navigate), [navigate]);
   // Colonna "Immagini" con icona occhio → apre la modale a carosello.
   const imagesColumn = useMemo(() => createImagesColumn(setImagesExercise), []);
+  // Colonna "Livello": filtrabile solo per i CTS.
+  const levelColumn = useMemo(
+    () => createInstructorLevelColumn(user?.instructorLevel === "CTS"),
+    [user?.instructorLevel]
+  );
 
   const columns = useMemo(
-    () => [typeWithEdit, ...staticColumns, imagesColumn],
-    [typeWithEdit, imagesColumn]
+    () => [typeWithEdit, levelColumn, ...staticColumns, imagesColumn],
+    [typeWithEdit, levelColumn, imagesColumn]
   );
 
   const getRowHeight = useCallback(() => "auto", []);
@@ -107,6 +121,16 @@ const ExerciseTable = ({ rows, loading, error }: ExerciseTableProps) => {
         }}
         rows={rows}
         columns={columns}
+        // Paginazione, filtri e ordinamento sono tutti risolti dal server: al
+        // DataGrid resta la sola UI. Senza questi flag rifarebbe il lavoro in
+        // locale sulla pagina corrente, ottenendo un risultato sbagliato
+        // (filtrerebbe le 25 righe ricevute, non l'intero catalogo).
+        paginationMode="server"
+        filterMode="server"
+        sortingMode="server"
+        rowCount={rowCount}
+        paginationModel={dataGridState.paginationModel}
+        onPaginationModelChange={setDataGridPaginationModel}
         pageSizeOptions={[10, 25, 50, 100]}
         autosizeOptions={autosizeOptions}
         getRowHeight={getRowHeight}
