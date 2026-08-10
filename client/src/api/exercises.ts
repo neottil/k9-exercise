@@ -43,13 +43,10 @@ export interface ExercisePage {
   total: number;
 }
 
-export const listExercises = async ({
-  filters,
-  page,
-  pageSize,
-  sortModel,
-  filterModel,
-}: ExerciseQuery): Promise<ExercisePage> => {
+export const listExercises = async (
+  { filters, page, pageSize, sortModel, filterModel }: ExerciseQuery,
+  signal?: AbortSignal
+): Promise<ExercisePage> => {
   const params = new URLSearchParams();
 
   if (filters) {
@@ -74,7 +71,9 @@ export const listExercises = async ({
     params.set("filter", JSON.stringify(filterModel));
   }
 
-  const res = await apiFetch(`${BASE_URL}?${params.toString()}`);
+  // `signal` arriva da TanStack Query: quando l'utente cambia filtro o pagina
+  // prima che la risposta sia arrivata, la richiesta obsoleta viene annullata.
+  const res = await apiFetch(`${BASE_URL}?${params.toString()}`, { signal });
   if (!res.ok) throw await apiError(res, "Errore nel recupero degli esercizi");
   return res.json();
 };

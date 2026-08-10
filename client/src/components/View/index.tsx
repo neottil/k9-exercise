@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Luca Neotti
 // Licensed under the Elastic License v2.0 — see LICENSE for details.
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Exercise } from "../../interfaces/exerciseInterfaces";
-import { listExercises as fetchExercisesApi } from "../../api/exercises";
-import { useFilters } from "../../contexts/FiltersContext";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import Box from "@mui/material/Box";
+
+import { listExercises } from "../../api/exercises";
+import { useFilters } from "../../contexts/FiltersContext";
+import { useDebouncedValue } from "../../hooks/useDebouncedValue";
 
 import WorkingAreaFilters from "../filters/WorkingAreaFilters";
 import BodyTargetFilters from "../filters/BodyTargetFilters";
@@ -16,45 +17,28 @@ const View = () => {
   const { filters, updateFilter, resetFilter, dataGridState } = useFilters();
   const { filterModel, sortModel, paginationModel } = dataGridState;
 
-  const [exercises, setExercises] = useState<Exercise[]>([]);
-  const [rowCount, setRowCount] = useState(0);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [firstLoadDone, setFirstLoadDone] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // Solo il filtro di colonna è ritardato: si digita carattere per carattere e
+  // ogni tasto farebbe partire una query. Pagina, ordinamento e filtri
+  // Area/Body target nascono già da un click, quindi partono subito.
+  const debouncedFilterModel = useDebouncedValue(filterModel);
 
-  // Ogni cambio di filtro, ordinamento o pagina fa partire una richiesta: le
-  // risposte possono tornare fuori ordine e una più lenta sovrascriverebbe una
-  // più recente. Vince sempre l'ultima richiesta partita.
-  const requestId = useRef(0);
-
-  const load = useCallback(async () => {
-    const current = ++requestId.current;
-    setLoading(true);
-    setError(null);
-    try {
-      const { rows, total } = await fetchExercisesApi({
-        filters,
-        page: paginationModel.page,
-        pageSize: paginationModel.pageSize,
-        sortModel,
-        filterModel,
-      });
-      if (current !== requestId.current) return;
-      setExercises(rows);
-      setRowCount(total);
-    } catch (err) {
-      if (current !== requestId.current) return;
-      setError("Impossibile caricare gli esercizi.");
-      console.error("Errore nel recupero degli esercizi", err);
-    } finally {
-      if (current === requestId.current) {
-        setLoading(false);
-        setFirstLoadDone(true);
-      }
-    }
-  }, [filters, filterModel, sortModel, paginationModel]);
-
-  useEffect(() => { load(); }, [load]);
+  const { data, isFetching, isPending, error, refetch } = useQuery({
+    queryKey: ["exercises", filters, debouncedFilterModel, sortModel, paginationModel],
+    queryFn: ({ signal }) =>
+      listExercises(
+        {
+          filters,
+          page: paginationModel.page,
+          pageSize: paginationModel.pageSize,
+          sortModel,
+          filterModel: debouncedFilterModel,
+        },
+        signal
+      ),
+    // Cambiando pagina la griglia resta popolata con il risultato precedente
+    // finché non arriva il nuovo: senza, si svuoterebbe ad ogni click.
+    placeholderData: keepPreviousData,
+  });
 
   return (
     <Box sx={{ mx: 1 }}>
@@ -64,15 +48,20 @@ const View = () => {
       </Box>
 
       {/*
-        DataLoader copre il solo primo caricamento: dal secondo in poi la
-        tabella resta a schermo e l'attesa è segnalata dall'overlay del
-        DataGrid — cambiare pagina non deve far sparire la griglia.
+        DataLoader copre il solo primo caricamento (isPending): dal secondo in
+        poi la tabella resta a schermo e l'attesa è segnalata dall'overlay del
+        DataGrid.
       */}
-      <DataLoader loading={loading && !firstLoadDone} error={error} onRetry={load} minHeight={300}>
+      <DataLoader
+        loading={isPending}
+        error={error ? "Impossibile caricare gli esercizi." : null}
+        onRetry={refetch}
+        minHeight={300}
+      >
         <ExerciseTable
-          rows={exercises}
-          rowCount={rowCount}
-          loading={loading}
+          rows={data?.rows ?? []}
+          rowCount={data?.total ?? 0}
+          loading={isFetching}
           error={error !== null}
         />
       </DataLoader>

@@ -26,19 +26,24 @@ export interface ImagesModalProps {
   initialIndex?: number;
 }
 
-// Modale a carosello: all'apertura scarica tutte le immagini dell'esercizio e
-// le tiene in memoria (object URL) finché resta montata; al cleanup le libera.
-const ImagesModal = ({ open, exerciseId, images, onClose, initialIndex = 0 }: ImagesModalProps) => {
-  const [urls, setUrls] = useState<(string | null)[]>([]);
-  const [loading, setLoading] = useState(false);
+/**
+ * Carosello vero e proprio, montato solo a modale aperta.
+ *
+ * Non usa TanStack Query di proposito: qui non si mette in cache un JSON, si
+ * creano object URL, che sono risorse del browser da revocare quando la modale
+ * si chiude. È esattamente il caso in cui un effetto con cleanup è lo strumento
+ * giusto — e infatti nessuna `setState` viene chiamata in modo sincrono nel
+ * corpo dell'effetto: `urls === null` significa "sto ancora caricando", e
+ * l'indice iniziale arriva dall'inizializzatore di `useState` grazie al
+ * rimontaggio.
+ */
+const ImagesCarousel = ({ exerciseId, images, onClose, initialIndex = 0 }: Omit<ImagesModalProps, "open">) => {
+  const [urls, setUrls] = useState<(string | null)[] | null>(null);
   const [index, setIndex] = useState(initialIndex);
 
   useEffect(() => {
-    if (!open) return;
     let active = true;
     const created: string[] = [];
-    setLoading(true);
-    setIndex(initialIndex);
 
     Promise.all(
       images.map((img) =>
@@ -56,24 +61,22 @@ const ImagesModal = ({ open, exerciseId, images, onClose, initialIndex = 0 }: Im
         return;
       }
       setUrls(result);
-      setLoading(false);
     });
 
     return () => {
       active = false;
       created.forEach((u) => URL.revokeObjectURL(u));
-      setUrls([]);
     };
-  }, [open, exerciseId, images, initialIndex]);
+  }, [exerciseId, images]);
 
+  const loading = urls === null;
   const count = images.length;
   const prev = () => setIndex((i) => (i - 1 + count) % count);
   const next = () => setIndex((i) => (i + 1) % count);
-  const currentUrl = urls[index];
+  const currentUrl = urls?.[index];
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth>
-      <DialogContent sx={{ p: 1 }}>
+    <DialogContent sx={{ p: 1 }}>
         <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mb: 1 }}>
           <Typography variant="body2" color="text.secondary">
             {count > 0 ? `${index + 1} / ${count}` : "Nessuna immagine"}
@@ -129,9 +132,30 @@ const ImagesModal = ({ open, exerciseId, images, onClose, initialIndex = 0 }: Im
             </>
           )}
         </Box>
-      </DialogContent>
-    </Dialog>
+    </DialogContent>
   );
 };
+
+/**
+ * Modale a carosello: scarica le immagini dell'esercizio all'apertura e le
+ * tiene in memoria finché resta aperta.
+ *
+ * Il contenuto è montato solo quando `open` è vero, con `key` su esercizio e
+ * indice iniziale: chiudere e riaprire su un altro esercizio rimonta il
+ * carosello, che riparte da capo senza dover risincronizzare nulla.
+ */
+const ImagesModal = ({ open, exerciseId, images, onClose, initialIndex = 0 }: ImagesModalProps) => (
+  <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth>
+    {open && (
+      <ImagesCarousel
+        key={`${exerciseId}:${initialIndex}`}
+        exerciseId={exerciseId}
+        images={images}
+        onClose={onClose}
+        initialIndex={initialIndex}
+      />
+    )}
+  </Dialog>
+);
 
 export default ImagesModal;

@@ -82,6 +82,7 @@ k9-exercise/
 ├── client/             # React + Vite (SPA)
 │   ├── src/
 │   │   ├── components/ # Componenti UI (Admin, AppBar, ExerciseTable, Insert, View…)
+│   │   ├── hooks/      # Hook riusabili (useDebouncedValue)
 │   │   ├── config/
 │   │   │   ├── runtime.ts  # Config per-ambiente letta a runtime (non nel bundle)
 │   │   │   └── versions.ts # Versioni deployate lette da /versions/ (ConfigMap k9-versions)
@@ -130,6 +131,39 @@ k9-exercise/
         ├── promote.yml            # Manuale: deploy in produzione (SOLO deploy, input espliciti)
         └── cleanup-build-tags.yml # Manuale/auto: pulizia tag di build superati
 ```
+
+### Lettura dati lato client
+
+Ogni lettura dal server passa da **TanStack Query** (`useQuery`), le scritture da
+`useMutation`. Il `QueryClient` è configurato in
+[main.tsx](client/src/main.tsx): `retry: false` (gli errori che vediamo sono
+401/403/404, riprovarli ritarderebbe solo il messaggio all'utente),
+`refetchOnWindowFocus: false`, `staleTime` 30 s.
+
+Non è una scelta estetica: sostituisce il terzetto `data`/`loading`/`error`
+scritto a mano dentro un `useEffect`, che la regola
+`react-hooks/set-state-in-effect` segnala come antipattern, e porta con sé
+cancellazione delle richieste obsolete, deduplica e cache. Le funzioni in
+`src/api/` restano i soli punti che conoscono gli endpoint: `queryFn` le chiama,
+non fa `fetch` per conto proprio.
+
+Convenzione sulle chiavi: `["exercises", …]`, `["pending", "list" | "detail", id]`,
+`["to-approve", "list" | "detail", id]`. Dopo una scrittura si invalida il
+prefisso (`invalidateQueries({ queryKey: ["pending", "list"] })`), non si
+manipola la cache a mano.
+
+> **Restano due effetti "legittimi"**, entrambi commentati sul posto: il timer di
+> [useDebouncedValue](client/src/hooks/useDebouncedValue.ts) e il ciclo di vita
+> degli object URL in
+> [ImagesModal](client/src/components/ExerciseTable/ImagesModal.tsx) — lì si
+> creano e revocano risorse del browser, che è esattamente il caso d'uso per cui
+> `useEffect` esiste. In nessuno dei due la `setState` è chiamata in modo
+> sincrono nel corpo dell'effetto.
+
+> **Stato locale derivato da dati del server**: non si sincronizza con un
+> effetto, si monta il componente con `key` e si inizializza `useState` con una
+> funzione. È il pattern usato da `ExerciseEditor` (form precompilato),
+> `ExerciseDiff` (selezione dei campi da approvare) e `ImagesCarousel`.
 
 ---
 
@@ -969,12 +1003,20 @@ nuovo non deve rompere la griglia.
 - **La pagina si resetta a 0** ad ogni cambio di filtro o ordinamento
   ([FiltersContext](client/src/contexts/FiltersContext.tsx)), altrimenti si resta
   su pagina 7 di un risultato che ora ne ha 2 e la griglia appare vuota.
-- **`rowCount` non torna mai indefinito**: è tenuto in stato in
-  [View](client/src/components/View/index.tsx) e aggiornato solo in caso di
-  successo, altrimenti il DataGrid resetterebbe la pagina ad ogni fetch.
-- **Vince sempre l'ultima richiesta partita.** Filtro, ordinamento e pagina
-  generano fetch ravvicinate: un contatore di richiesta scarta le risposte
-  arrivate fuori ordine.
+- **Il filtro di colonna è ritardato di 400 ms**
+  ([useDebouncedValue](client/src/hooks/useDebouncedValue.ts)). Il filtro
+  testuale si compone carattere per carattere: senza, ogni tasto sarebbe una
+  query. Il debounce sta **solo** sul filter model — pagina, ordinamento e
+  filtri Area/Body target nascono da un click e partono subito. Quello che si
+  vede nella griglia resta aggiornato all'istante: a essere ritardato è il
+  valore che entra nella query.
+- **La griglia non si svuota cambiando pagina**: `placeholderData:
+  keepPreviousData` tiene a schermo il risultato precedente finché non arriva il
+  nuovo, e con esso `rowCount` — che non deve mai tornare indefinito, o il
+  DataGrid resetterebbe la pagina.
+- **Vince sempre l'ultima richiesta partita.** TanStack Query passa un
+  `AbortSignal` alla `fetch`: cambiando filtro o pagina, la richiesta ancora in
+  volo viene annullata invece di sovrascrivere un risultato più recente.
 - **Ogni filtro scartato viene loggato a `warn`**, in ogni ambiente. È l'unica
   traccia che resta di un filtro impostato dall'utente che non ha avuto effetto:
   senza, un disallineamento tra whitelist e UI si manifesterebbe solo come "il
