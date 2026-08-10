@@ -9,7 +9,7 @@
 //
 // Richiede Docker: gira in CI (GitHub Actions ubuntu-latest ce l'ha di
 // default). In locale, `npm run test` fallisce se Docker non è installato —
-// vedi DEVELOPER_README.md, sezione Test.
+// vedi developer/test.md.
 
 import type { TestProject } from "vitest/node";
 import { MongoDBContainer } from "@testcontainers/mongodb";

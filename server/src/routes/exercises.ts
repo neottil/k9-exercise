@@ -77,7 +77,7 @@ const FILTER_FIELDS = [
 
 // Campi di contenuto: gli unici su cui calcolare il diff e salvare le changes.
 // `images` è incluso: le modifiche alle immagini passano per l'approvazione
-// admin come ogni altro contenuto (vedi analisi/25_gestione_immagini.md).
+// admin come ogni altro contenuto (vedi developer/immagini.md).
 const CONTENT_FIELDS = [
   "instructorLevel", "type", "variant", "description",
   "workingArea", "bodyTarget",

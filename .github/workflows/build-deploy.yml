@@ -138,7 +138,7 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # Unit + API test del server (vedi server/test/, server/DEVELOPER_README.md
+  # Unit + API test del server (vedi server/test/, developer/test.md
   # sezione Test). Le API usano un container MongoDB reale via testcontainers
   # (replica set a singolo nodo, richiesto dalle transazioni delle route di
   # approvazione) — gira solo su runner con Docker, come ubuntu-latest.

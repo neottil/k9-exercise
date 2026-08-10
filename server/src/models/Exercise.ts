@@ -27,7 +27,7 @@ const BodyTargetSchema = new Schema(
 
 // Metadati di un'immagine associata all'esercizio. Il binario vive su minIO:
 // qui si salva solo il riferimento (key) più i metadati. Vedi
-// analisi/25_gestione_immagini.md.
+// developer/immagini.md.
 const ImageSchema = new Schema(
   {
     id: { type: String, required: true }, // UUID, identifica l'immagine
