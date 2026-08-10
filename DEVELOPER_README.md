@@ -977,6 +977,13 @@ Un item con campo o operatore non riconosciuto viene **scartato in silenzio**,
 mai rifiutato con 400: una versione futura di MUI che introducesse un operatore
 nuovo non deve rompere la griglia.
 
+> **Le etichette della griglia sono tradotte dal tema.** `itIT` di
+> `@mui/x-data-grid/locales` (menu di colonna, pannello filtri, nomi degli
+> operatori, footer) e `itIT` di `@mui/material/locale` (componenti core, tra
+> cui la paginazione) sono passate come argomenti aggiuntivi a `createTheme` in
+> [theme.ts](client/src/components/App/theme.ts). Valgono per ogni DataGrid
+> dell'app: non serve la prop `localeText` sulle singole griglie.
+
 > **La whitelist va rispecchiata nella UI.** Gli operatori offerti da ogni
 > colonna sono limitati in [columnsDef.tsx](client/src/components/ExerciseTable/columnsDef.tsx)
 > agli stessi della tabella sopra. Con `filterMode="server"` il DataGrid non

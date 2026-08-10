@@ -147,9 +147,9 @@ della colonna (⋮) puoi anche **filtrare**:
 
 | Colonna | Filtri disponibili |
 |---------|--------------------|
-| **Tipologia**, **Variante** | contiene · uguale a · è uno di |
-| **Attrezzi** | contiene · uguale a · è uno di (cerca sui singoli attrezzi) |
-| **Piano di Movimento** | è uno di (selezione multipla) |
+| **Tipologia**, **Variante** | contiene · uguale a · è uno tra |
+| **Attrezzi** | contiene · uguale a · è uno tra (cerca sui singoli attrezzi) |
+| **Piano di Movimento** | è uno tra (selezione multipla) |
 | **Difficoltà** | ≥ · = |
 | **Livello** | è uno di — disponibile solo per gli istruttori CTS |
 

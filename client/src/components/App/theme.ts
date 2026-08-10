@@ -2,8 +2,11 @@
 // Licensed under the Elastic License v2.0 — see LICENSE for details.
 
 import { createTheme } from "@mui/material/styles";
+import type { ThemeOptions } from "@mui/material/styles";
+import { itIT as coreItIT } from "@mui/material/locale";
+import { itIT as dataGridItIT } from "@mui/x-data-grid/locales";
 
-const theme = createTheme({
+const themeOptions: ThemeOptions = {
   palette: {
     primary: {
       main:         "#2263a9",
@@ -71,6 +74,15 @@ const theme = createTheme({
       },
     },
   },
-});
+};
+
+// Le traduzioni sono argomenti aggiuntivi di createTheme, non parte delle
+// opzioni: vengono fuse sopra il tema base. Due pacchetti distinti perché
+// coprono componenti diversi — `@mui/material/locale` i componenti core
+// (paginazione, autocomplete…), `@mui/x-data-grid/locales` tutta la UI della
+// griglia: menu di colonna, pannello filtri, nomi degli operatori, footer.
+// Passandole al tema valgono per ogni DataGrid dell'app, senza doverle
+// ripetere come prop su ciascuna.
+const theme = createTheme(themeOptions, coreItIT, dataGridItIT);
 
 export default theme;
