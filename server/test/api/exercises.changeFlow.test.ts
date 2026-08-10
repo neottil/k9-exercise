@@ -49,12 +49,33 @@ describe("Flusso di modifica su esercizio approvato", () => {
       .send(putPayloadFrom(exercise, { description: "modificata" }));
     expect(res.status).toBe(200);
 
+    // La lista porta il payload minimo della card: niente `fields`, niente
+    // stato — quelli arrivano dal dettaglio.
     const pending = await adminAgent.get("/api/exercises/pending");
-
     expect(pending.status).toBe(200);
     expect(pending.body).toHaveLength(1);
-    expect(pending.body[0].exercise.state).toBe("PENDING_UPDATE");
-    expect(pending.body[0].change.fields.description).toBe("modificata");
+    expect(pending.body[0].exercise.type).toBe(exercise.type);
+    expect(pending.body[0].exercise.description).toBeUndefined();
+    expect(pending.body[0].change.fields).toBeUndefined();
+    expect(pending.body[0].change.user).toBe("tester");
+
+    const detail = await adminAgent.get(`/api/exercises/pending/${exercise._id}`);
+    expect(detail.status).toBe(200);
+    expect(detail.body.exercise.state).toBe("PENDING_UPDATE");
+    expect(detail.body.change.fields.description).toBe("modificata");
+  });
+
+  it("GET /pending/:id risponde 404 se la modifica è già stata risolta", async () => {
+    const exercise = await createExercise({ state: "APPROVED", description: "originale" });
+    await agent
+      .put(`/api/exercises/${exercise._id}`)
+      .send(putPayloadFrom(exercise, { description: "modificata" }));
+    await adminAgent.post(`/api/exercises/${exercise._id}/reject-change`).send({});
+
+    // Caso reale con il fetch lazy: la lista è più vecchia del database perché
+    // un altro admin ha deciso nel frattempo.
+    const detail = await adminAgent.get(`/api/exercises/pending/${exercise._id}`);
+    expect(detail.status).toBe(404);
   });
 
   it("approve-change applica i soli campi selezionati e ripristina APPROVED", async () => {
@@ -182,7 +203,8 @@ describe("Storico delle modifiche risolte", () => {
     // Il pannello admin continua a vedere una sola modifica in attesa.
     const pending = await adminAgent.get("/api/exercises/pending");
     expect(pending.body).toHaveLength(1);
-    expect(pending.body[0].change.fields.description).toBe("seconda modifica");
+    const detail = await adminAgent.get(`/api/exercises/pending/${exercise._id}`);
+    expect(detail.body.change.fields.description).toBe("seconda modifica");
   });
 });
 

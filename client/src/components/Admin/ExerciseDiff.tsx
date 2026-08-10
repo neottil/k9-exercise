@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Luca Neotti
 // Licensed under the Elastic License v2.0 — see LICENSE for details.
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Box, Button, Divider, Typography } from "@mui/material";
 import CheckIcon from "@mui/icons-material/Check";
 import CloseIcon from "@mui/icons-material/Close";
@@ -17,59 +17,60 @@ interface ExerciseDiffProps {
   loading: boolean;
 }
 
+/**
+ * Selezione iniziale dei campi da applicare: tutto ciò che è cambiato è
+ * spuntato di default, l'admin toglie ciò che non vuole approvare.
+ */
+const buildInitialSelection = (item: PendingItem): FieldSelection => {
+  if (!item.change) return {};
+
+  const exMap = item.exercise as unknown as Record<string, unknown>;
+  const chMap = item.change.fields as Record<string, unknown>;
+
+  const initial: FieldSelection = {};
+  for (const field of Object.keys(chMap)) {
+    if (field === "workingArea" || field === "bodyTarget") {
+      const subLabels = field === "workingArea" ? WORKING_AREA_LABELS : BODY_TARGET_LABELS;
+      const cur  = exMap[field] as Record<string, number> | undefined;
+      const prop = chMap[field] as Record<string, number>;
+      const subSel: Record<string, boolean> = {};
+      for (const sub of Object.keys(subLabels)) {
+        if ((cur?.[sub] ?? 0) !== (prop[sub] ?? 0)) subSel[sub] = true;
+      }
+      initial[field] = subSel;
+    } else if (field === "images") {
+      const proposedImgs   = (chMap[field] as ExerciseImage[]) ?? [];
+      const allCurrentImgs = (exMap.images as ExerciseImage[] | undefined) ?? [];
+      const currentIds     = new Set(allCurrentImgs.map((i) => i.id));
+      const proposedIds    = new Set(proposedImgs.map((i) => i.id));
+      const addedImgs      = proposedImgs.filter((img) => !currentIds.has(img.id));
+      const removedImgs    = allCurrentImgs.filter((img) => !proposedIds.has(img.id));
+      const subSel: Record<string, boolean> = {};
+      for (const img of addedImgs)   subSel[img.id] = true;  // default: applica l'aggiunta
+      for (const img of removedImgs) subSel[img.id] = true;  // default: applica la rimozione
+      initial[field] = subSel;
+    } else {
+      initial[field] = true;
+    }
+  }
+  return initial;
+};
+
+/**
+ * Lo stato di selezione ed editing dipende interamente da `item` e non
+ * sopravvive al passaggio a un altro esercizio. Invece di risincronizzarlo con
+ * un effetto ad ogni cambio di prop, il componente va montato con
+ * `key={selectedId}`: React lo rimonta e gli inizializzatori di `useState`
+ * ripartono da capo.
+ */
 const ExerciseDiff = ({ item, onApprove, onReject, loading }: ExerciseDiffProps) => {
   const { exercise, change, contributors } = item;
 
-  const [fieldSelection,   setFieldSelection]   = useState<FieldSelection>({});
+  const [fieldSelection,   setFieldSelection]   = useState<FieldSelection>(() => buildInitialSelection(item));
   const [editingFields,    setEditingFields]    = useState<Record<string, boolean>>({});
   const [editedValues,     setEditedValues]     = useState<Record<string, unknown>>({});
   const [editingSubFields, setEditingSubFields] = useState<Record<string, Record<string, boolean>>>({});
   const [editedSubValues,  setEditedSubValues]  = useState<Record<string, Record<string, number>>>({});
-
-  useEffect(() => {
-    if (!item.change) {
-      setFieldSelection({});
-      setEditingFields({});
-      setEditedValues({});
-      setEditingSubFields({});
-      setEditedSubValues({});
-      return;
-    }
-    const exMap = item.exercise as unknown as Record<string, unknown>;
-    const chMap = item.change.fields as Record<string, unknown>;
-
-    const initial: FieldSelection = {};
-    for (const field of Object.keys(chMap)) {
-      if (field === "workingArea" || field === "bodyTarget") {
-        const subLabels = field === "workingArea" ? WORKING_AREA_LABELS : BODY_TARGET_LABELS;
-        const cur  = exMap[field] as Record<string, number> | undefined;
-        const prop = chMap[field] as Record<string, number>;
-        const subSel: Record<string, boolean> = {};
-        for (const sub of Object.keys(subLabels)) {
-          if ((cur?.[sub] ?? 0) !== (prop[sub] ?? 0)) subSel[sub] = true;
-        }
-        initial[field] = subSel;
-      } else if (field === "images") {
-        const proposedImgs   = (chMap[field] as ExerciseImage[]) ?? [];
-        const allCurrentImgs = (exMap.images as ExerciseImage[] | undefined) ?? [];
-        const currentIds     = new Set(allCurrentImgs.map((i) => i.id));
-        const proposedIds    = new Set(proposedImgs.map((i) => i.id));
-        const addedImgs      = proposedImgs.filter((img) => !currentIds.has(img.id));
-        const removedImgs    = allCurrentImgs.filter((img) => !proposedIds.has(img.id));
-        const subSel: Record<string, boolean> = {};
-        for (const img of addedImgs)   subSel[img.id] = true;  // default: applica l'aggiunta
-        for (const img of removedImgs) subSel[img.id] = true;  // default: applica la rimozione
-        initial[field] = subSel;
-      } else {
-        initial[field] = true;
-      }
-    }
-    setFieldSelection(initial);
-    setEditingFields({});
-    setEditedValues({});
-    setEditingSubFields({});
-    setEditedSubValues({});
-  }, [item]);
 
   if (!change) return null;
 

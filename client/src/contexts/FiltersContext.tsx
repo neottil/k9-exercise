@@ -3,7 +3,7 @@
 
 import { createContext, useCallback, useContext, useState } from "react";
 import type { ReactNode } from "react";
-import type { GridFilterModel, GridSortModel } from "@mui/x-data-grid";
+import type { GridFilterModel, GridPaginationModel, GridSortModel } from "@mui/x-data-grid";
 
 import {
   Filters,
@@ -13,15 +13,20 @@ import {
 } from "../interfaces/filterInterfaces";
 import { deepCopy } from "../utils/objectUtils";
 
-// Stato interno del DataGrid (filtri colonne + ordinamento)
+// Stato del DataGrid (filtri colonne + ordinamento + pagina). Da quando la
+// lista è paginata lato server questi non sono più dettagli interni alla
+// griglia: sono i parametri della query, e vivono qui perché sopravvivano alla
+// navigazione verso il form di modifica e ritorno.
 interface DataGridState {
   filterModel: GridFilterModel;
   sortModel: GridSortModel;
+  paginationModel: GridPaginationModel;
 }
 
 const defaultDataGridState: DataGridState = {
   filterModel: { items: [] },
   sortModel: [],
+  paginationModel: { page: 0, pageSize: 25 },
 };
 
 interface FiltersContextValue {
@@ -29,10 +34,11 @@ interface FiltersContextValue {
   filters: Filters;
   updateFilter: NumberWithOperationOnChangeCallback;
   resetFilter: ResetCallBack;
-  // Stato interno del DataGrid (filtri colonne, ordinamento)
+  // Stato del DataGrid (filtri colonne, ordinamento, pagina)
   dataGridState: DataGridState;
   setDataGridFilterModel: (model: GridFilterModel) => void;
   setDataGridSortModel: (model: GridSortModel) => void;
+  setDataGridPaginationModel: (model: GridPaginationModel) => void;
 }
 
 const FiltersContext = createContext<FiltersContextValue | null>(null);
@@ -56,6 +62,11 @@ export const FiltersProvider = ({ children }: { children: ReactNode }) => {
 
         return updatedState;
       });
+      // Stesso motivo del filtro colonna: cambia l'insieme dei risultati.
+      setDataGridStateRaw((prev) => ({
+        ...prev,
+        paginationModel: { ...prev.paginationModel, page: 0 },
+      }));
     },
     []
   );
@@ -73,12 +84,27 @@ export const FiltersProvider = ({ children }: { children: ReactNode }) => {
     [updateFilter]
   );
 
+  // Cambiare filtro o ordinamento cambia l'insieme dei risultati: restare
+  // sulla pagina corrente significherebbe mostrare una griglia vuota ogni
+  // volta che il nuovo risultato ha meno pagine di prima.
   const setDataGridFilterModel = useCallback((model: GridFilterModel) => {
-    setDataGridStateRaw((prev) => ({ ...prev, filterModel: model }));
+    setDataGridStateRaw((prev) => ({
+      ...prev,
+      filterModel: model,
+      paginationModel: { ...prev.paginationModel, page: 0 },
+    }));
   }, []);
 
   const setDataGridSortModel = useCallback((model: GridSortModel) => {
-    setDataGridStateRaw((prev) => ({ ...prev, sortModel: model }));
+    setDataGridStateRaw((prev) => ({
+      ...prev,
+      sortModel: model,
+      paginationModel: { ...prev.paginationModel, page: 0 },
+    }));
+  }, []);
+
+  const setDataGridPaginationModel = useCallback((model: GridPaginationModel) => {
+    setDataGridStateRaw((prev) => ({ ...prev, paginationModel: model }));
   }, []);
 
   return (
@@ -90,6 +116,7 @@ export const FiltersProvider = ({ children }: { children: ReactNode }) => {
         dataGridState,
         setDataGridFilterModel,
         setDataGridSortModel,
+        setDataGridPaginationModel,
       }}
     >
       {children}

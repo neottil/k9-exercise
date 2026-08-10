@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Luca Neotti
 // Licensed under the Elastic License v2.0 — see LICENSE for details.
 
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Box,
   Card,
@@ -16,82 +17,77 @@ import {
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import ExpandLessIcon from "@mui/icons-material/ExpandLess";
 import DataLoader from "../DataLoader";
-import { getNewExercises, approveExercise, rejectExercise } from "../../api/exercises";
+import { getNewExercises, getExerciseById, approveExercise, rejectExercise } from "../../api/exercises";
 import { describeError } from "../../api/apiFetch";
-import type { NewExercise } from "../../interfaces/adminInterfaces";
+import type { NewExerciseSummary } from "../../interfaces/adminInterfaces";
 import type { Exercise } from "../../interfaces/exerciseInterfaces";
 import NewExerciseDetail from "./NewExerciseDetail";
 import { useNotification } from "../../contexts/NotificationContext";
 
+const TO_APPROVE_LIST_KEY = ["to-approve", "list"];
+
 const NewExercisesTab = () => {
-  const [items, setItems] = useState<NewExercise[]>([]);
-  const [selected, setSelected] = useState<NewExercise | null>(null);
+  // Come per le modifiche: la lista porta il minimo, il form di dettaglio
+  // carica l'esercizio completo alla selezione.
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [listOpen, setListOpen] = useState(true);
-  const [loading, setLoading] = useState(true);
-  const [actionLoading, setActionLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("md"));
   const { showSuccess, showError } = useNotification();
+  const queryClient = useQueryClient();
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const data = await getNewExercises();
-      setItems(data);
-    } catch {
-      setError("Impossibile caricare i nuovi esercizi.");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const list = useQuery({
+    queryKey: TO_APPROVE_LIST_KEY,
+    queryFn: getNewExercises,
+  });
 
-  useEffect(() => { load(); }, [load]);
+  const detail = useQuery({
+    queryKey: ["to-approve", "detail", selectedId],
+    queryFn: () => getExerciseById(selectedId!),
+    enabled: selectedId !== null,
+  });
 
-  const removeItem = (id: string) => {
-    setItems((prev) => prev.filter((i) => i.id !== id));
-    setSelected((prev) => (prev?.id === id ? null : prev));
-  };
+  const approve = useMutation({
+    mutationFn: ({ id, exercise }: { id: string; exercise: Exercise }) => approveExercise(id, exercise),
+    onSuccess: () => {
+      setSelectedId(null);
+      queryClient.invalidateQueries({ queryKey: TO_APPROVE_LIST_KEY });
+      showSuccess("Esercizio approvato con successo");
+    },
+    onError: (err) => {
+      const { message, details } = describeError(err, "Errore durante l'approvazione dell'esercizio");
+      showError(message, details);
+    },
+  });
 
-  const handleSelectItem = (item: NewExercise) => {
-    setSelected(item);
+  const reject = useMutation({
+    mutationFn: rejectExercise,
+    onSuccess: () => {
+      setSelectedId(null);
+      queryClient.invalidateQueries({ queryKey: TO_APPROVE_LIST_KEY });
+      showSuccess("Esercizio rifiutato");
+    },
+    onError: (err) => {
+      const { message, details } = describeError(err, "Errore durante il rifiuto dell'esercizio");
+      showError(message, details);
+    },
+  });
+
+  const handleSelectItem = (item: NewExerciseSummary) => {
+    setSelectedId(item.id);
     if (isMobile) setListOpen(false);
   };
 
-  const handleApprove = async (editedExercise: Exercise) => {
-    if (!selected) return;
-    setActionLoading(true);
-    try {
-      await approveExercise(selected.id, editedExercise);
-      removeItem(selected.id);
-      showSuccess("Esercizio approvato con successo");
-    } catch (err) {
-      const { message, details } = describeError(err, "Errore durante l'approvazione dell'esercizio");
-      showError(message, details);
-    } finally {
-      setActionLoading(false);
-    }
-  };
-
-  const handleReject = async () => {
-    if (!selected) return;
-    setActionLoading(true);
-    try {
-      await rejectExercise(selected.id);
-      removeItem(selected.id);
-      showSuccess("Esercizio rifiutato");
-    } catch (err) {
-      const { message, details } = describeError(err, "Errore durante il rifiuto dell'esercizio");
-      showError(message, details);
-    } finally {
-      setActionLoading(false);
-    }
-  };
+  const items = list.data ?? [];
 
   const listCards = (
-    <DataLoader loading={loading} error={error} onRetry={load} minHeight={120}>
+    <DataLoader
+      loading={list.isPending}
+      error={list.error ? "Impossibile caricare i nuovi esercizi." : null}
+      onRetry={list.refetch}
+      minHeight={120}
+    >
       {items.length === 0 ? (
         <Box sx={{ p: 3, textAlign: "center" }}>
           <Typography color="text.secondary" variant="body2">
@@ -101,7 +97,7 @@ const NewExercisesTab = () => {
       ) : (
         <>
           {items.map((item) => {
-            const isSelected = selected?.id === item.id;
+            const isSelected = selectedId === item.id;
             const submittedAt = item.createdAt
               ? new Date(item.createdAt).toLocaleDateString("it-IT")
               : null;
@@ -165,7 +161,7 @@ const NewExercisesTab = () => {
         >
           <Box sx={{ display: "flex", alignItems: "baseline", gap: 1 }}>
             <Typography variant="subtitle1" sx={{ fontWeight: "bold" }}>Nuovi esercizi</Typography>
-            {!loading && (
+            {!list.isPending && (
               <Typography variant="caption" color="text.secondary">
                 {items.length} {items.length === 1 ? "esercizio" : "esercizi"}
               </Typography>
@@ -192,7 +188,7 @@ const NewExercisesTab = () => {
       >
         <Box sx={{ p: 2, borderBottom: 1, borderColor: "divider", display: "flex", alignItems: "baseline", gap: 1 }}>
           <Typography variant="subtitle1" sx={{ fontWeight: "bold" }}>Nuovi esercizi</Typography>
-          {!loading && (
+          {!list.isPending && (
             <Typography variant="caption" color="text.secondary">
               {items.length} {items.length === 1 ? "esercizio" : "esercizi"}
             </Typography>
@@ -203,7 +199,7 @@ const NewExercisesTab = () => {
 
       {/* Pannello dettaglio */}
       <Box sx={{ flex: 1, overflow: "hidden", display: "flex", flexDirection: "column", minHeight: 0 }}>
-        {!selected ? (
+        {!selectedId ? (
           <Box sx={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", flexDirection: "column", gap: 1 }}>
             <Typography color="text.secondary" variant="body1">Seleziona un esercizio dalla lista</Typography>
             <Typography color="text.disabled" variant="caption">per visualizzare il dettaglio</Typography>
@@ -212,13 +208,22 @@ const NewExercisesTab = () => {
           <>
             <Divider />
             <Box sx={{ flex: 1, overflow: "hidden" }}>
-              <NewExerciseDetail
-                key={selected.id}
-                exercise={selected}
-                onApprove={handleApprove}
-                onReject={handleReject}
-                loading={actionLoading}
-              />
+              <DataLoader
+                loading={detail.isPending}
+                error={detail.error ? "Impossibile caricare il dettaglio dell'esercizio." : null}
+                onRetry={detail.refetch}
+                minHeight={300}
+              >
+                {detail.data && (
+                  <NewExerciseDetail
+                    key={selectedId}
+                    exercise={detail.data}
+                    onApprove={(edited) => approve.mutate({ id: selectedId, exercise: edited })}
+                    onReject={() => reject.mutate(selectedId)}
+                    loading={approve.isPending || reject.isPending}
+                  />
+                )}
+              </DataLoader>
             </Box>
           </>
         )}

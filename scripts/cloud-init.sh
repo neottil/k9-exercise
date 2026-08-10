@@ -208,7 +208,7 @@ log " ── PROSSIMI PASSI ─────────────────�
 log "   1. Aggiungi l'IP ${VPS_IP} alla whitelist MongoDB Atlas"
 log "      cloud.mongodb.com → Network Access → Add IP Address"
 log "   2. Configura Secrets e Variables sull'Environment GitHub di questo"
-log "      ambiente (vedi DEVELOPER_README.md, sezione Secrets e Variables"
+log "      ambiente (vedi developer/ci-cd.md, sezione Secrets e Variables"
 log "      richiesti), incluso:"
 log "      VPS_HOST=${VPS_IP}"
 log "      VPS_USER=deploy"

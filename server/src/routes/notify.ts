@@ -89,7 +89,10 @@ router.post("/", requireApiKey, async (_req: Request, res: Response): Promise<vo
 
     await transporter.sendMail({
       from: `"k9-exercise-app" <${process.env.SMTP_USER}>`,
-      to: recipients.join(", "),
+      // Array e non stringa: nodemailer accetta entrambe le forme, ma con
+      // l'array è lui a comporre l'header, senza dover assumere che nessun
+      // indirizzo contenga caratteri che romperebbero la lista separata da virgole.
+      to: recipients,
       subject: `[K9-exercise] ${total} element${total === 1 ? "o" : "i"} in attesa di approvazione`,
       text: [
         "Ciao,",

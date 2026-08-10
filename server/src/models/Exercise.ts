@@ -27,7 +27,7 @@ const BodyTargetSchema = new Schema(
 
 // Metadati di un'immagine associata all'esercizio. Il binario vive su minIO:
 // qui si salva solo il riferimento (key) più i metadati. Vedi
-// analisi/25_gestione_immagini.md.
+// developer/immagini.md.
 const ImageSchema = new Schema(
   {
     id: { type: String, required: true }, // UUID, identifica l'immagine
@@ -53,7 +53,11 @@ const ExerciseSchema = new Schema(
     tools: [String],
     setup: String,
     difficultyLevel: Number,
-    instructorLevel: { type: String, default: "BSS" },
+    // required + default: il filtro di visibilità per livello è un'uguaglianza
+    // secca (`instructorLevel: "BSS"` per gli istruttori BSS), quindi un
+    // documento con livello nullo o assente sarebbe invisibile a tutti tranne
+    // i CTS. Il default copre il campo omesso, `required` il null esplicito.
+    instructorLevel: { type: String, required: true, default: "BSS" },
     images: { type: [ImageSchema], default: [] },
     state: String,
     user: String,
@@ -78,6 +82,21 @@ const ExerciseSchema = new Schema(
 // trascurabile su 400-1000 documenti.
 ExerciseSchema.index({ state: 1, lastNotifiedAt: 1 });
 
+// Collation italiana condivisa dagli indici testuali e dalle query che li
+// devono usare: un indice con collation è utilizzabile SOLO da query che
+// dichiarano la stessa collation, e viceversa una query con collation non può
+// usare un indice che non ce l'ha. strength 2 = case-insensitive e
+// accent-insensitive.
+export const IT_COLLATION = { locale: "it", strength: 2 } as const;
+
+// Ordinamento di default della lista esercizi (GET /). Con la paginazione
+// server-side ogni pagina rifà sort + skip: senza questo indice sarebbe un
+// COLLSCAN con sort in memoria ad ogni cambio pagina.
+ExerciseSchema.index(
+  { type: 1, difficultyLevel: 1, variant: 1 },
+  { collation: IT_COLLATION }
+);
+
 // Unicità type+variant tra gli esercizi "vivi" (TO_APPROVE, APPROVED, PENDING_UPDATE).
 // I REJECTED sono esclusi: restano nella collection ma non devono bloccare la
 // ri-creazione dello stesso combo. È la garanzia hard contro i duplicati: insert
@@ -85,10 +104,13 @@ ExerciseSchema.index({ state: 1, lastNotifiedAt: 1 });
 // handler intercettano restituendo un 409 con messaggio dedicato.
 // NB: variant assente è trattato da MongoDB come un valore (null) → al più un
 // esercizio per type senza variante.
+// La collation rende il vincolo case/accent-insensitive: "Nose touch" e
+// "nose touch" sono lo stesso esercizio, non due.
 ExerciseSchema.index(
   { type: 1, variant: 1 },
   {
     unique: true,
+    collation: IT_COLLATION,
     partialFilterExpression: {
       state: { $in: ["TO_APPROVE", "APPROVED", "PENDING_UPDATE"] },
     },

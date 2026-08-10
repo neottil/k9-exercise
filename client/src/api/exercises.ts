@@ -1,8 +1,13 @@
 // Copyright (c) 2026 Luca Neotti
 // Licensed under the Elastic License v2.0 — see LICENSE for details.
 
+import type { GridFilterModel, GridSortModel } from "@mui/x-data-grid";
 import { Exercise } from "../interfaces/exerciseInterfaces";
-import type { NewExercise, PendingItem } from "../interfaces/adminInterfaces";
+import type {
+  NewExerciseSummary,
+  PendingItem,
+  PendingSummary,
+} from "../interfaces/adminInterfaces";
 import { Filters, NumFilterWithOp, WorkingAreaFilters, BodyTargetFilters } from "../interfaces/filterInterfaces";
 import { apiFetch, apiError } from "./apiFetch";
 
@@ -24,7 +29,24 @@ const appendFilterGroup = (
   }
 };
 
-export const listExercises = async (filters?: Filters): Promise<Exercise[]> => {
+export interface ExerciseQuery {
+  filters?: Filters;
+  page: number;
+  pageSize: number;
+  sortModel?: GridSortModel;
+  filterModel?: GridFilterModel;
+}
+
+export interface ExercisePage {
+  rows: Exercise[];
+  /** Totale dei risultati che passano il filtro, non della pagina: serve al footer del DataGrid. */
+  total: number;
+}
+
+export const listExercises = async (
+  { filters, page, pageSize, sortModel, filterModel }: ExerciseQuery,
+  signal?: AbortSignal
+): Promise<ExercisePage> => {
   const params = new URLSearchParams();
 
   if (filters) {
@@ -32,16 +54,47 @@ export const listExercises = async (filters?: Filters): Promise<Exercise[]> => {
     appendFilterGroup("bodyTarget", filters.bodyTarget, params);
   }
 
-  const query = params.toString();
-  const res = await apiFetch(`${BASE_URL}${query ? `?${query}` : ""}`);
+  params.set("skip", String(page * pageSize));
+  params.set("limit", String(pageSize));
+
+  // Il DataGrid ammette più criteri di ordinamento, il server ne applica uno:
+  // la UI, senza multi-sort abilitato, non ne produce comunque più di uno.
+  const sort = sortModel?.[0];
+  if (sort?.sort) {
+    params.set("sortField", sort.field);
+    params.set("sortDir", sort.sort);
+  }
+
+  // Il filter model viaggia come JSON: è una struttura annidata, e il server
+  // la valida comunque campo per campo contro la propria whitelist.
+  if (filterModel?.items?.length) {
+    params.set("filter", JSON.stringify(filterModel));
+  }
+
+  // `signal` arriva da TanStack Query: quando l'utente cambia filtro o pagina
+  // prima che la risposta sia arrivata, la richiesta obsoleta viene annullata.
+  const res = await apiFetch(`${BASE_URL}?${params.toString()}`, { signal });
   if (!res.ok) throw await apiError(res, "Errore nel recupero degli esercizi");
   return res.json();
 };
 
-export const getExercise = async (id: string): Promise<Exercise> => {
+export interface ExerciseWithChanges {
+  exercise: Exercise;
+  /**
+   * Utenti diversi da chi sta aprendo il form che hanno già una proposta di
+   * modifica aperta su questo esercizio. Vuoto nel caso normale.
+   */
+  otherContributors: string[];
+}
+
+export const getExercise = async (id: string): Promise<ExerciseWithChanges> => {
   const res = await apiFetch(`${BASE_URL}/${id}/changes`);
   if (!res.ok) throw await apiError(res, `Errore nel recupero dell'esercizio con id: ${id}`);
-  return res.json();
+  // `otherContributors` è un metadato della risposta, non un campo
+  // dell'esercizio: va tolto qui, così il form non se lo ritrova nel payload
+  // che rispedisce in PUT.
+  const { otherContributors = [], ...exercise } = await res.json();
+  return { exercise: exercise as Exercise, otherContributors };
 };
 
 // Costruisce il FormData multipart: l'esercizio come JSON nel campo "exercise"
@@ -89,9 +142,28 @@ export const listExerciseTypes = async (): Promise<string[]> => {
   return res.json();
 };
 
-export const getPending = async (): Promise<PendingItem[]> => {
+export const getPending = async (): Promise<PendingSummary[]> => {
   const res = await apiFetch(`${BASE_URL}/pending`);
   if (!res.ok) throw await apiError(res, "Errore nel caricamento delle modifiche in attesa");
+  return res.json();
+};
+
+/**
+ * Dettaglio completo di una modifica in attesa. Restituisce `null` sul 404,
+ * che qui non è un errore ma un caso previsto: un altro admin può aver
+ * approvato o rifiutato la stessa modifica dopo che la lista è stata caricata.
+ */
+export const getPendingDetail = async (id: string): Promise<PendingItem | null> => {
+  const res = await apiFetch(`${BASE_URL}/pending/${id}`);
+  if (res.status === 404) return null;
+  if (!res.ok) throw await apiError(res, "Errore nel caricamento della modifica");
+  return res.json();
+};
+
+/** Esercizio come salvato, senza le modifiche in attesa applicate. */
+export const getExerciseById = async (id: string): Promise<Exercise> => {
+  const res = await apiFetch(`${BASE_URL}/${id}`);
+  if (!res.ok) throw await apiError(res, `Errore nel recupero dell'esercizio con id: ${id}`);
   return res.json();
 };
 
@@ -109,7 +181,7 @@ export const rejectChange = async (id: string): Promise<void> => {
   if (!res.ok) throw await apiError(res, "Errore nel rifiuto");
 };
 
-export const getNewExercises = async (): Promise<NewExercise[]> => {
+export const getNewExercises = async (): Promise<NewExerciseSummary[]> => {
   const res = await apiFetch(`${BASE_URL}/to-approve`);
   if (!res.ok) throw await apiError(res, "Errore nel caricamento dei nuovi esercizi");
   return res.json();

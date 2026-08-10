@@ -30,6 +30,22 @@ describe("Approvazione nuovi esercizi", () => {
     expect(check.body.state).toBe("APPROVED");
   });
 
+  it("GET /to-approve restituisce il payload minimo della card, non il documento intero", async () => {
+    await createExercise({ state: "TO_APPROVE", description: "descrizione lunga" });
+    const { agent } = await loginAs(app, { role: "admin" });
+
+    const res = await agent.get("/api/exercises/to-approve");
+
+    expect(res.status).toBe(200);
+    expect(res.body).toHaveLength(1);
+    // Quello che la card mostra…
+    expect(res.body[0].type).toBeTruthy();
+    expect(res.body[0].user).toBe("tester");
+    // …e nulla di ciò che serve solo al dettaglio.
+    expect(res.body[0].description).toBeUndefined();
+    expect(res.body[0].images).toBeUndefined();
+  });
+
   it("un utente non admin non può approvare", async () => {
     const exercise = await createExercise({ state: "TO_APPROVE" });
     const { agent } = await loginAs(app, { role: "viewer" });

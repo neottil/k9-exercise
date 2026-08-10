@@ -1,7 +1,7 @@
 {
   "name": "k9-exercises-client",
   "private": true,
-  "version": "5.1.0",
+  "version": "5.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -16,6 +16,7 @@
     "@mui/icons-material": "^9.0.1",
     "@mui/material": "^9.0.1",
     "@mui/x-data-grid": "^9.3.0",
+    "@tanstack/react-query": "^5.101.4",
     "lodash": "^4.17.21",
     "react": "^19.2.6",
     "react-dom": "^19.2.6",

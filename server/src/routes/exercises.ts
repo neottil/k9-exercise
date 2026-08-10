@@ -4,8 +4,9 @@
 import mongoose from "mongoose";
 import multer from "multer";
 import { Router, Request, Response, NextFunction } from "express";
-import Exercise from "../models/Exercise.js";
+import Exercise, { IT_COLLATION } from "../models/Exercise.js";
 import ExerciseChange from "../models/ExerciseChange.js";
+import { buildGridFilter, buildSort, buildPagination } from "../utils/gridQuery.js";
 import { requireDbReady } from "../middleware/requireDbReady.js";
 import { getImageStream } from "../config/minio.js";
 import { logger } from "../utils/logger.js";
@@ -76,7 +77,7 @@ const FILTER_FIELDS = [
 
 // Campi di contenuto: gli unici su cui calcolare il diff e salvare le changes.
 // `images` è incluso: le modifiche alle immagini passano per l'approvazione
-// admin come ogni altro contenuto (vedi analisi/25_gestione_immagini.md).
+// admin come ogni altro contenuto (vedi developer/immagini.md).
 const CONTENT_FIELDS = [
   "instructorLevel", "type", "variant", "description",
   "workingArea", "bodyTarget",
@@ -175,21 +176,52 @@ export const computeDiff = (
   return diff;
 };
 
-// GET / — lista esercizi (esclude TO_APPROVE, filtra per livello utente)
-// CTS: vede tutto. BSS (o livello non impostato): solo esercizi BSS o senza livello.
+/**
+ * GET / — lista esercizi paginata lato server (esclude TO_APPROVE).
+ *
+ * Query param: i filtri area/body target già esistenti, più `filter`
+ * (GridFilterModel serializzato), `sortField`/`sortDir`, `skip`/`limit`.
+ * Risponde `{ rows, total }`: `total` serve al DataGrid per disegnare il
+ * footer di paginazione, e va calcolato con lo stesso identico filtro.
+ *
+ * Visibilità per livello: un CTS vede tutto, chiunque altro vede solo BSS.
+ * È un'uguaglianza secca, resa possibile da `instructorLevel` required con
+ * default BSS sul model.
+ */
 router.get("/", async (req: Request, res: Response) => {
   try {
-    const mongoFilter = buildMongoFilter(req.query);
     const isCTS = req.user?.instructorLevel === "CTS";
-    const levelFilter = isCTS ? {} : { $or: [{ instructorLevel: "BSS" }, { instructorLevel: null }] };
-    const filter = { ...mongoFilter, ...levelFilter, state: { $in: [ APPROVED, PENDING_UPDATE ] } };
-    // Tipologia e variante in ordine alfabetico italiano (collation: case-insensitive,
-    // consapevole degli accenti), difficoltà crescente all'interno della stessa tipologia.
-    const exercises = await Exercise.find(filter)
-      .collation({ locale: "it", strength: 2 })
-      .sort({ type: 1, difficultyLevel: 1, variant: 1 });
-    res.json(exercises);
+
+    // Un istruttore BSS non può filtrare per livello: il filtro di colonna
+    // viene scartato lato server, non solo nascosto nella UI.
+    const gridFilter = buildGridFilter(req.query.filter, isCTS ? [] : ["instructorLevel"]);
+
+    // Tutte le sorgenti di filtro convivono dentro un unico $and: comporle
+    // per spread sull'oggetto radice farebbe collidere le chiavi ($or del
+    // grid contro $or di un'altra sorgente) con perdita silenziosa di una
+    // delle due condizioni — incluso il filtro di visibilità.
+    const conditions: object[] = [
+      { state: { $in: [APPROVED, PENDING_UPDATE] } },
+      ...(isCTS ? [] : [{ instructorLevel: "BSS" }]),
+    ];
+    const statFilter = buildMongoFilter(req.query);
+    if (Object.keys(statFilter).length > 0) conditions.push(statFilter);
+    if (Object.keys(gridFilter).length > 0) conditions.push(gridFilter);
+
+    const filter = { $and: conditions };
+    const sort = buildSort(req.query.sortField, req.query.sortDir);
+    const { skip, limit } = buildPagination(req.query.skip, req.query.limit);
+
+    // La collation italiana (case/accent-insensitive) vale per l'ordinamento
+    // alfabetico e per i confronti di uguaglianza sui campi testuali, ed è la
+    // stessa dichiarata sugli indici — condizione necessaria perché vengano usati.
+    const [rows, total] = await Promise.all([
+      Exercise.find(filter).collation(IT_COLLATION).sort(sort).skip(skip).limit(limit),
+      Exercise.countDocuments(filter).collation(IT_COLLATION),
+    ]);
+    res.json({ rows, total });
   } catch (err) {
+    logger.error("[GET /exercises]", err);
     res.status(500).json({ error: "Errore nel recupero degli esercizi" });
   }
 });
@@ -204,29 +236,54 @@ router.get("/types", async (_req: Request, res: Response) => {
   }
 });
 
-// GET /pending — esercizi in PENDING_UPDATE con i rispettivi change doc (solo admin)
+// Proiezioni delle liste admin: la card mostra tipologia, variante, autore e
+// data. Tutto il resto (descrizione, setup, immagini, istogrammi…) serve solo
+// al pannello di dettaglio, che lo carica quando l'admin apre l'elemento.
+const PENDING_LIST_PROJECTION = "type variant";
+const TO_APPROVE_LIST_PROJECTION = "type variant user createdAt";
+
+/**
+ * GET /pending — lista delle modifiche in attesa (solo admin), payload minimo.
+ *
+ * Due query in tutto, indipendentemente dal numero di elementi: una per gli
+ * esercizi, una per le change di tutte le catene aperte. Il raggruppamento
+ * avviene in memoria — una `findOne` per esercizio sarebbe una N+1 proprio
+ * nell'endpoint che dovrebbe essere il più leggero dei due.
+ */
 router.get("/pending", requireAdmin, async (_req: Request, res: Response) => {
   try {
-    const exercises = await Exercise.find({ state: PENDING_UPDATE });
-    const result = await Promise.all(
-      exercises.map(async (ex) => {
-        // Si legge l'intera catena aperta, non la sola PENDING: quando più
-        // utenti hanno contribuito alla stessa proposta, l'admin deve sapere
-        // di chi è il lavoro che sta valutando — non solo di chi ci ha messo
-        // mano per ultimo.
-        const chain = await ExerciseChange.find({
-          exerciseId: ex._id,
-          state: { $in: OPEN_CHAIN_STATES },
-        }).sort({ createdAt: 1 });
+    const exercises = await Exercise.find({ state: PENDING_UPDATE }, PENDING_LIST_PROJECTION);
 
-        const change = chain.find((c) => c.state === CHANGE_PENDING) ?? null;
-        const contributors = [
+    // Si legge l'intera catena aperta, non la sola PENDING: quando più utenti
+    // hanno contribuito alla stessa proposta, l'admin deve sapere di chi è il
+    // lavoro che sta valutando — non solo di chi ci ha messo mano per ultimo.
+    const chains = await ExerciseChange.find(
+      {
+        exerciseId: { $in: exercises.map((ex) => ex._id) },
+        state: { $in: OPEN_CHAIN_STATES },
+      },
+      "exerciseId user userUpdate updatedAt state"
+    ).sort({ createdAt: 1 });
+
+    const byExercise = new Map<string, typeof chains>();
+    for (const change of chains) {
+      const list = byExercise.get(change.exerciseId) ?? [];
+      list.push(change);
+      byExercise.set(change.exerciseId, list);
+    }
+
+    const result = exercises.map((ex) => {
+      const chain = byExercise.get(ex._id as string) ?? [];
+      const change = chain.find((c) => c.state === CHANGE_PENDING) ?? null;
+      return {
+        exercise: ex.toJSON(),
+        change: change ? change.toJSON() : null,
+        contributors: [
           ...new Set(chain.map((c) => c.user).filter((u): u is string => Boolean(u))),
-        ];
+        ],
+      };
+    });
 
-        return { exercise: ex.toJSON(), change: change ? change.toJSON() : null, contributors };
-      })
-    );
     res.json(result);
   } catch (err) {
     logger.error("[GET /exercises/pending]", err);
@@ -234,10 +291,49 @@ router.get("/pending", requireAdmin, async (_req: Request, res: Response) => {
   }
 });
 
-// GET /to-approve — esercizi in TO_APPROVE (solo admin)
+/**
+ * GET /pending/:id — stessa forma di un elemento di `GET /pending`, ma con i
+ * documenti completi: è ciò che serve al pannello di diff, caricato solo
+ * quando l'admin seleziona una card.
+ *
+ * Non è riusabile `GET /:id/changes`, che restituisce l'esercizio già mergiato:
+ * qui `change.fields` serve isolato, per calcolare il confronto campo per campo.
+ */
+router.get("/pending/:id", requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const exercise = await Exercise.findOne({ _id: req.params.id, state: PENDING_UPDATE });
+    if (!exercise) {
+      // Raggiungibile davvero: con il fetch lazy la lista può essere più
+      // vecchia del database, e un altro admin può aver risolto la modifica
+      // nel frattempo. Il client lo distingue da un errore generico.
+      res.status(404).json({ error: "Modifica non più in attesa" });
+      return;
+    }
+
+    const chain = await ExerciseChange.find({
+      exerciseId: exercise._id,
+      state: { $in: OPEN_CHAIN_STATES },
+    }).sort({ createdAt: 1 });
+
+    const change = chain.find((c) => c.state === CHANGE_PENDING) ?? null;
+    res.json({
+      exercise: exercise.toJSON(),
+      change: change ? change.toJSON() : null,
+      contributors: [
+        ...new Set(chain.map((c) => c.user).filter((u): u is string => Boolean(u))),
+      ],
+    });
+  } catch (err) {
+    logger.error("[GET /exercises/pending/:id]", err);
+    res.status(500).json({ error: "Errore nel recupero della modifica in attesa" });
+  }
+});
+
+// GET /to-approve — esercizi in TO_APPROVE (solo admin), payload minimo:
+// il dettaglio completo arriva da GET /:id alla selezione della card.
 router.get("/to-approve", requireAdmin, async (_req: Request, res: Response) => {
   try {
-    const exercises = await Exercise.find({ state: TO_APPROVE });
+    const exercises = await Exercise.find({ state: TO_APPROVE }, TO_APPROVE_LIST_PROJECTION);
     res.json(exercises);
   } catch (err) {
     logger.error("[GET /exercises/to-approve]", err);
@@ -253,13 +349,30 @@ router.get("/:id/changes", async (req: Request, res: Response) => {
       res.status(404).json({ error: "Esercizio non trovato" });
       return;
     }
-    const change = await ExerciseChange.findOne({ exerciseId: req.params.id, state: CHANGE_PENDING });
+    // L'intera catena aperta, non la sola PENDING: serve per avvisare chi apre
+    // il form che sta per costruire sopra il lavoro di qualcun altro. Chi ha
+    // già contribuito lui stesso non è "qualcun altro", quindi si esclude.
+    const chain = await ExerciseChange.find({
+      exerciseId: req.params.id,
+      state: { $in: OPEN_CHAIN_STATES },
+    }).sort({ createdAt: 1 });
+
+    const currentUser = req.user?.username ?? req.user?.email;
+    const otherContributors = [
+      ...new Set(
+        chain
+          .map((c) => c.user)
+          .filter((u): u is string => Boolean(u) && u !== currentUser)
+      ),
+    ];
+
+    const change = chain.find((c) => c.state === CHANGE_PENDING);
     if (!change) {
-      res.json(exercise);
+      res.json({ ...exercise.toJSON(), otherContributors });
       return;
     }
     // Merge: campi approvati + campi modificati in attesa
-    res.json({ ...exercise.toJSON(), ...(change.fields as object) });
+    res.json({ ...exercise.toJSON(), ...(change.fields as object), otherContributors });
   } catch (err) {
     res.status(500).json({ error: "Errore nel recupero dell'esercizio con changes" });
   }

@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Luca Neotti
 // Licensed under the Elastic License v2.0 — see LICENSE for details.
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Box,
   Card,
@@ -16,81 +17,88 @@ import {
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import ExpandLessIcon from "@mui/icons-material/ExpandLess";
 import DataLoader from "../DataLoader";
-import { getPending, approveChange, rejectChange } from "../../api/exercises";
+import { getPending, getPendingDetail, approveChange, rejectChange } from "../../api/exercises";
 import { describeError } from "../../api/apiFetch";
-import type { PendingItem } from "../../interfaces/adminInterfaces";
+import type { PendingSummary } from "../../interfaces/adminInterfaces";
 import ExerciseDiff from "./ExerciseDiff";
 import { useNotification } from "../../contexts/NotificationContext";
 
+const PENDING_LIST_KEY = ["pending", "list"];
+
 const PendingChangesTab = () => {
-  const [items, setItems] = useState<PendingItem[]>([]);
-  const [selected, setSelected] = useState<PendingItem | null>(null);
+  // La lista porta il minimo per disegnare le card; il diff ha bisogno dei
+  // documenti interi, caricati solo quando l'admin apre un elemento.
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [listOpen, setListOpen] = useState(true);
-  const [loading, setLoading] = useState(true);
-  const [actionLoading, setActionLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("md"));
-  const { showSuccess, showError } = useNotification();
+  const { showSuccess, showError, showWarning } = useNotification();
+  const queryClient = useQueryClient();
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const data = await getPending();
-      setItems(data);
-    } catch {
-      setError("Impossibile caricare le modifiche in attesa.");
-    } finally {
-      setLoading(false);
+  const list = useQuery({
+    queryKey: PENDING_LIST_KEY,
+    queryFn: getPending,
+  });
+
+  const detail = useQuery({
+    queryKey: ["pending", "detail", selectedId],
+    queryFn: () => getPendingDetail(selectedId!),
+    enabled: selectedId !== null,
+  });
+
+  // `null` significa 404: la lista è più vecchia del database, un altro admin
+  // ha già deciso. Non è un errore da mostrare come tale — si avvisa e si
+  // ricarica la lista, così la card sparisce. La selezione resta, e il pannello
+  // di destra mostra il messaggio finché non se ne apre un'altra.
+  useEffect(() => {
+    if (detail.data === null) {
+      showWarning("Questa modifica è già stata gestita da un altro amministratore");
+      queryClient.invalidateQueries({ queryKey: PENDING_LIST_KEY });
     }
-  }, []);
+  }, [detail.data, showWarning, queryClient]);
 
-  useEffect(() => { load(); }, [load]);
+  const approve = useMutation({
+    mutationFn: ({ id, fieldsToApply }: { id: string; fieldsToApply: Record<string, unknown> }) =>
+      approveChange(id, fieldsToApply),
+    onSuccess: () => {
+      setSelectedId(null);
+      queryClient.invalidateQueries({ queryKey: PENDING_LIST_KEY });
+      showSuccess("Modifica approvata con successo");
+    },
+    onError: (err) => {
+      const { message, details } = describeError(err, "Errore durante l'approvazione della modifica");
+      showError(message, details);
+    },
+  });
 
-  const removeItem = (id: string) => {
-    setItems((prev) => prev.filter((i) => i.exercise.id !== id));
-    setSelected((prev) => (prev?.exercise.id === id ? null : prev));
-  };
+  const reject = useMutation({
+    mutationFn: rejectChange,
+    onSuccess: () => {
+      setSelectedId(null);
+      queryClient.invalidateQueries({ queryKey: PENDING_LIST_KEY });
+      showSuccess("Modifica rifiutata");
+    },
+    onError: (err) => {
+      const { message, details } = describeError(err, "Errore durante il rifiuto della modifica");
+      showError(message, details);
+    },
+  });
 
-  const handleSelectItem = (item: PendingItem) => {
-    setSelected(item);
+  const handleSelectItem = (item: PendingSummary) => {
+    setSelectedId(item.exercise.id);
     if (isMobile) setListOpen(false);
   };
 
-  const handleApprove = async (fieldsToApply: Record<string, unknown>) => {
-    if (!selected) return;
-    setActionLoading(true);
-    try {
-      await approveChange(selected.exercise.id, fieldsToApply);
-      removeItem(selected.exercise.id);
-      showSuccess("Modifica approvata con successo");
-    } catch (err) {
-      const { message, details } = describeError(err, "Errore durante l'approvazione della modifica");
-      showError(message, details);
-    } finally {
-      setActionLoading(false);
-    }
-  };
-
-  const handleReject = async () => {
-    if (!selected) return;
-    setActionLoading(true);
-    try {
-      await rejectChange(selected.exercise.id);
-      removeItem(selected.exercise.id);
-      showSuccess("Modifica rifiutata");
-    } catch (err) {
-      const { message, details } = describeError(err, "Errore durante il rifiuto della modifica");
-      showError(message, details);
-    } finally {
-      setActionLoading(false);
-    }
-  };
+  const items = list.data ?? [];
 
   const listCards = (
-    <DataLoader loading={loading} error={error} onRetry={load} minHeight={120}>
+    <DataLoader
+      loading={list.isPending}
+      error={list.error ? "Impossibile caricare le modifiche in attesa." : null}
+      onRetry={list.refetch}
+      minHeight={120}
+    >
       {items.length === 0 ? (
         <Box sx={{ p: 3, textAlign: "center" }}>
           <Typography color="text.secondary" variant="body2">
@@ -100,7 +108,7 @@ const PendingChangesTab = () => {
       ) : (
         <>
           {items.map((item) => {
-            const isSelected = selected?.exercise.id === item.exercise.id;
+            const isSelected = selectedId === item.exercise.id;
             // Più nomi quando la proposta è passata per le mani di più utenti:
             // `change.user` da solo mostrerebbe l'ultimo, nascondendo chi
             // l'aveva aperta.
@@ -170,7 +178,7 @@ const PendingChangesTab = () => {
         >
           <Box sx={{ display: "flex", alignItems: "baseline", gap: 1 }}>
             <Typography variant="subtitle1" sx={{ fontWeight: "bold" }}>Modifiche in attesa</Typography>
-            {!loading && (
+            {!list.isPending && (
               <Typography variant="caption" color="text.secondary">
                 {items.length} {items.length === 1 ? "esercizio" : "esercizi"}
               </Typography>
@@ -197,7 +205,7 @@ const PendingChangesTab = () => {
       >
         <Box sx={{ p: 2, borderBottom: 1, borderColor: "divider", display: "flex", alignItems: "baseline", gap: 1 }}>
           <Typography variant="subtitle1" sx={{ fontWeight: "bold" }}>Modifiche in attesa</Typography>
-          {!loading && (
+          {!list.isPending && (
             <Typography variant="caption" color="text.secondary">
               {items.length} {items.length === 1 ? "esercizio" : "esercizi"}
             </Typography>
@@ -208,7 +216,7 @@ const PendingChangesTab = () => {
 
       {/* Pannello diff */}
       <Box sx={{ flex: 1, overflow: "hidden", display: "flex", flexDirection: "column", minHeight: 0 }}>
-        {!selected ? (
+        {!selectedId ? (
           <Box sx={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", flexDirection: "column", gap: 1 }}>
             <Typography color="text.secondary" variant="body1">Seleziona un esercizio dalla lista</Typography>
             <Typography color="text.disabled" variant="caption">per visualizzare le modifiche in attesa</Typography>
@@ -217,7 +225,31 @@ const PendingChangesTab = () => {
           <>
             <Divider />
             <Box sx={{ flex: 1, overflow: "hidden" }}>
-              <ExerciseDiff item={selected} onApprove={handleApprove} onReject={handleReject} loading={actionLoading} />
+              <DataLoader
+                loading={detail.isPending}
+                error={detail.error ? "Impossibile caricare il dettaglio della modifica." : null}
+                onRetry={detail.refetch}
+                minHeight={300}
+              >
+                {detail.data === null ? (
+                  <Box sx={{ p: 3, textAlign: "center" }}>
+                    <Typography color="text.secondary" variant="body2">
+                      Questa modifica è già stata gestita da un altro amministratore.
+                    </Typography>
+                    <Typography color="text.disabled" variant="caption">
+                      Seleziona un altro esercizio dalla lista.
+                    </Typography>
+                  </Box>
+                ) : detail.data && (
+                  <ExerciseDiff
+                    key={selectedId}
+                    item={detail.data}
+                    onApprove={(fieldsToApply) => approve.mutate({ id: selectedId, fieldsToApply })}
+                    onReject={() => reject.mutate(selectedId)}
+                    loading={approve.isPending || reject.isPending}
+                  />
+                )}
+              </DataLoader>
             </Box>
           </>
         )}
