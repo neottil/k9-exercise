@@ -236,29 +236,54 @@ router.get("/types", async (_req: Request, res: Response) => {
   }
 });
 
-// GET /pending — esercizi in PENDING_UPDATE con i rispettivi change doc (solo admin)
+// Proiezioni delle liste admin: la card mostra tipologia, variante, autore e
+// data. Tutto il resto (descrizione, setup, immagini, istogrammi…) serve solo
+// al pannello di dettaglio, che lo carica quando l'admin apre l'elemento.
+const PENDING_LIST_PROJECTION = "type variant";
+const TO_APPROVE_LIST_PROJECTION = "type variant user createdAt";
+
+/**
+ * GET /pending — lista delle modifiche in attesa (solo admin), payload minimo.
+ *
+ * Due query in tutto, indipendentemente dal numero di elementi: una per gli
+ * esercizi, una per le change di tutte le catene aperte. Il raggruppamento
+ * avviene in memoria — una `findOne` per esercizio sarebbe una N+1 proprio
+ * nell'endpoint che dovrebbe essere il più leggero dei due.
+ */
 router.get("/pending", requireAdmin, async (_req: Request, res: Response) => {
   try {
-    const exercises = await Exercise.find({ state: PENDING_UPDATE });
-    const result = await Promise.all(
-      exercises.map(async (ex) => {
-        // Si legge l'intera catena aperta, non la sola PENDING: quando più
-        // utenti hanno contribuito alla stessa proposta, l'admin deve sapere
-        // di chi è il lavoro che sta valutando — non solo di chi ci ha messo
-        // mano per ultimo.
-        const chain = await ExerciseChange.find({
-          exerciseId: ex._id,
-          state: { $in: OPEN_CHAIN_STATES },
-        }).sort({ createdAt: 1 });
+    const exercises = await Exercise.find({ state: PENDING_UPDATE }, PENDING_LIST_PROJECTION);
 
-        const change = chain.find((c) => c.state === CHANGE_PENDING) ?? null;
-        const contributors = [
+    // Si legge l'intera catena aperta, non la sola PENDING: quando più utenti
+    // hanno contribuito alla stessa proposta, l'admin deve sapere di chi è il
+    // lavoro che sta valutando — non solo di chi ci ha messo mano per ultimo.
+    const chains = await ExerciseChange.find(
+      {
+        exerciseId: { $in: exercises.map((ex) => ex._id) },
+        state: { $in: OPEN_CHAIN_STATES },
+      },
+      "exerciseId user userUpdate updatedAt state"
+    ).sort({ createdAt: 1 });
+
+    const byExercise = new Map<string, typeof chains>();
+    for (const change of chains) {
+      const list = byExercise.get(change.exerciseId) ?? [];
+      list.push(change);
+      byExercise.set(change.exerciseId, list);
+    }
+
+    const result = exercises.map((ex) => {
+      const chain = byExercise.get(ex._id as string) ?? [];
+      const change = chain.find((c) => c.state === CHANGE_PENDING) ?? null;
+      return {
+        exercise: ex.toJSON(),
+        change: change ? change.toJSON() : null,
+        contributors: [
           ...new Set(chain.map((c) => c.user).filter((u): u is string => Boolean(u))),
-        ];
+        ],
+      };
+    });
 
-        return { exercise: ex.toJSON(), change: change ? change.toJSON() : null, contributors };
-      })
-    );
     res.json(result);
   } catch (err) {
     logger.error("[GET /exercises/pending]", err);
@@ -266,10 +291,49 @@ router.get("/pending", requireAdmin, async (_req: Request, res: Response) => {
   }
 });
 
-// GET /to-approve — esercizi in TO_APPROVE (solo admin)
+/**
+ * GET /pending/:id — stessa forma di un elemento di `GET /pending`, ma con i
+ * documenti completi: è ciò che serve al pannello di diff, caricato solo
+ * quando l'admin seleziona una card.
+ *
+ * Non è riusabile `GET /:id/changes`, che restituisce l'esercizio già mergiato:
+ * qui `change.fields` serve isolato, per calcolare il confronto campo per campo.
+ */
+router.get("/pending/:id", requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const exercise = await Exercise.findOne({ _id: req.params.id, state: PENDING_UPDATE });
+    if (!exercise) {
+      // Raggiungibile davvero: con il fetch lazy la lista può essere più
+      // vecchia del database, e un altro admin può aver risolto la modifica
+      // nel frattempo. Il client lo distingue da un errore generico.
+      res.status(404).json({ error: "Modifica non più in attesa" });
+      return;
+    }
+
+    const chain = await ExerciseChange.find({
+      exerciseId: exercise._id,
+      state: { $in: OPEN_CHAIN_STATES },
+    }).sort({ createdAt: 1 });
+
+    const change = chain.find((c) => c.state === CHANGE_PENDING) ?? null;
+    res.json({
+      exercise: exercise.toJSON(),
+      change: change ? change.toJSON() : null,
+      contributors: [
+        ...new Set(chain.map((c) => c.user).filter((u): u is string => Boolean(u))),
+      ],
+    });
+  } catch (err) {
+    logger.error("[GET /exercises/pending/:id]", err);
+    res.status(500).json({ error: "Errore nel recupero della modifica in attesa" });
+  }
+});
+
+// GET /to-approve — esercizi in TO_APPROVE (solo admin), payload minimo:
+// il dettaglio completo arriva da GET /:id alla selezione della card.
 router.get("/to-approve", requireAdmin, async (_req: Request, res: Response) => {
   try {
-    const exercises = await Exercise.find({ state: TO_APPROVE });
+    const exercises = await Exercise.find({ state: TO_APPROVE }, TO_APPROVE_LIST_PROJECTION);
     res.json(exercises);
   } catch (err) {
     logger.error("[GET /exercises/to-approve]", err);

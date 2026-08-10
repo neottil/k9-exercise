@@ -3,7 +3,11 @@
 
 import type { GridFilterModel, GridSortModel } from "@mui/x-data-grid";
 import { Exercise } from "../interfaces/exerciseInterfaces";
-import type { NewExercise, PendingItem } from "../interfaces/adminInterfaces";
+import type {
+  NewExerciseSummary,
+  PendingItem,
+  PendingSummary,
+} from "../interfaces/adminInterfaces";
 import { Filters, NumFilterWithOp, WorkingAreaFilters, BodyTargetFilters } from "../interfaces/filterInterfaces";
 import { apiFetch, apiError } from "./apiFetch";
 
@@ -139,9 +143,28 @@ export const listExerciseTypes = async (): Promise<string[]> => {
   return res.json();
 };
 
-export const getPending = async (): Promise<PendingItem[]> => {
+export const getPending = async (): Promise<PendingSummary[]> => {
   const res = await apiFetch(`${BASE_URL}/pending`);
   if (!res.ok) throw await apiError(res, "Errore nel caricamento delle modifiche in attesa");
+  return res.json();
+};
+
+/**
+ * Dettaglio completo di una modifica in attesa. Restituisce `null` sul 404,
+ * che qui non è un errore ma un caso previsto: un altro admin può aver
+ * approvato o rifiutato la stessa modifica dopo che la lista è stata caricata.
+ */
+export const getPendingDetail = async (id: string): Promise<PendingItem | null> => {
+  const res = await apiFetch(`${BASE_URL}/pending/${id}`);
+  if (res.status === 404) return null;
+  if (!res.ok) throw await apiError(res, "Errore nel caricamento della modifica");
+  return res.json();
+};
+
+/** Esercizio come salvato, senza le modifiche in attesa applicate. */
+export const getExerciseById = async (id: string): Promise<Exercise> => {
+  const res = await apiFetch(`${BASE_URL}/${id}`);
+  if (!res.ok) throw await apiError(res, `Errore nel recupero dell'esercizio con id: ${id}`);
   return res.json();
 };
 
@@ -159,7 +182,7 @@ export const rejectChange = async (id: string): Promise<void> => {
   if (!res.ok) throw await apiError(res, "Errore nel rifiuto");
 };
 
-export const getNewExercises = async (): Promise<NewExercise[]> => {
+export const getNewExercises = async (): Promise<NewExerciseSummary[]> => {
   const res = await apiFetch(`${BASE_URL}/to-approve`);
   if (!res.ok) throw await apiError(res, "Errore nel caricamento dei nuovi esercizi");
   return res.json();

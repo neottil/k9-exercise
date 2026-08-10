@@ -5,8 +5,11 @@
 // annidata arrivata dal client diventa una query: i test qui coprono soprattutto
 // ciò che NON deve passare.
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import { buildGridFilter, buildSort, buildPagination } from "../../src/utils/gridQuery.js";
+import { logger } from "../../src/utils/logger.js";
+
+afterEach(() => vi.restoreAllMocks());
 
 const model = (
   items: { field: string; operator: string; value?: unknown }[],
@@ -63,6 +66,30 @@ describe("buildGridFilter", () => {
       "or"
     );
     expect(buildGridFilter(raw)).toEqual({ $or: [{ type: "Alfa" }, { variant: "B" }] });
+  });
+
+  it("logga a warn ogni filtro scartato, in qualunque ambiente", () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+
+    buildGridFilter(model([{ field: "user", operator: "equals", value: "x" }]));
+    buildGridFilter(model([{ field: "instructorLevel", operator: "isAnyOf", value: ["CTS"] }]), [
+      "instructorLevel",
+    ]);
+
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(warn.mock.calls[0]?.[0]).toContain("non filtrabile");
+    expect(warn.mock.calls[1]?.[0]).toContain("non consentito");
+  });
+
+  it("non logga il filtro ancora incompleto: è uno stato normale della UI", () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+
+    // Il DataGrid manda l'item appena si sceglie l'operatore, prima che
+    // l'utente abbia digitato il valore.
+    expect(buildGridFilter(model([{ field: "type", operator: "contains" }]))).toEqual({});
+    expect(buildGridFilter(model([{ field: "tools", operator: "isAnyOf", value: [] }]))).toEqual({});
+
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it("ignora un JSON malformato o assente", () => {

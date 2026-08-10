@@ -7,9 +7,17 @@
 // Principio: nulla che arrivi dal client viene usato come chiave o come
 // operatore Mongo. Campi e operatori sono presi da una whitelist statica, i
 // valori sono coercizzati (numeri) o messi in escape (regex). Un item non
-// riconosciuto viene scartato in silenzio, mai rifiutato con 400: la griglia
-// deve continuare a funzionare anche se una versione futura di MUI introduce
-// un operatore che qui non è ancora mappato.
+// riconosciuto viene scartato senza rifiutare la richiesta con un 400: la
+// griglia deve continuare a funzionare anche se una versione futura di MUI
+// introduce un operatore che qui non è ancora mappato.
+//
+// Scartato non vuol dire silenzioso: ogni item buttato via viene loggato a
+// livello warn in ogni ambiente, produzione inclusa. È l'unico segnale che
+// resta di un filtro che l'utente ha impostato e che non ha avuto effetto —
+// senza, un disallineamento tra UI e whitelist si manifesterebbe solo come
+// "il filtro non funziona" senza traccia da nessuna parte.
+
+import { logger } from "./logger.js";
 
 type ColumnKind = "text" | "array" | "number" | "enum";
 
@@ -83,31 +91,49 @@ const asStringList = (value: unknown, allowed?: readonly string[]): string[] | n
  * `{ tools: "Balance disc" }` matcha se l'array contiene quel valore e
  * `{ tools: { $regex } }` se un elemento qualsiasi soddisfa la regex.
  */
+const discard = (reason: string, item: unknown): null => {
+  logger.warn(`[gridQuery] filtro scartato (${reason}):`, JSON.stringify(item));
+  return null;
+};
+
+/** Il DataGrid manda l'item appena si sceglie l'operatore, prima che l'utente digiti. */
+const isEmptyValue = (value: unknown): boolean =>
+  value === undefined || value === null || value === "" ||
+  (Array.isArray(value) && value.length === 0);
+
 const translateItem = (item: unknown): object | null => {
-  if (typeof item !== "object" || item === null) return null;
+  if (typeof item !== "object" || item === null) return discard("item non valido", item);
   const { field, operator, value } = item as {
     field?: unknown;
     operator?: unknown;
     value?: unknown;
   };
 
-  if (typeof field !== "string" || typeof operator !== "string") return null;
+  if (typeof field !== "string" || typeof operator !== "string") {
+    return discard("campo o operatore mancante", item);
+  }
   const spec = FILTERABLE_COLUMNS[field];
-  if (!spec || !spec.ops.includes(operator)) return null;
+  if (!spec) return discard(`campo '${field}' non filtrabile`, item);
+  if (!spec.ops.includes(operator)) {
+    return discard(`operatore '${operator}' non ammesso su '${field}'`, item);
+  }
+
+  // Filtro ancora incompleto: è uno stato normale della UI, non un errore.
+  if (isEmptyValue(value)) return null;
 
   if (operator === "isAnyOf") {
     const values = asStringList(value, spec.values);
-    return values ? { [field]: { $in: values } } : null;
+    return values ? { [field]: { $in: values } } : discard("nessun valore ammesso", item);
   }
 
   if (spec.kind === "number") {
     const num = parseFloat(value as string);
-    if (isNaN(num)) return null;
+    if (isNaN(num)) return discard("valore non numerico", item);
     return operator === "=" ? { [field]: num } : { [field]: { $gte: num } };
   }
 
   const text = asString(value);
-  if (!text) return null;
+  if (!text) return discard("valore non valido o troppo lungo", item);
 
   // "equals" resta un confronto diretto: l'insensibilità a maiuscole e accenti
   // arriva dalla collation applicata alla query (vedi IT_COLLATION), che a
@@ -137,18 +163,35 @@ export const buildGridFilter = (
   try {
     parsed = JSON.parse(rawFilter);
   } catch {
+    logger.warn("[gridQuery] filter model non deserializzabile:", rawFilter.slice(0, 200));
     return {};
   }
-  if (typeof parsed !== "object" || parsed === null) return {};
+  if (typeof parsed !== "object" || parsed === null) {
+    logger.warn("[gridQuery] filter model non è un oggetto:", rawFilter.slice(0, 200));
+    return {};
+  }
 
   const { items, logicOperator } = parsed as { items?: unknown; logicOperator?: unknown };
-  if (!Array.isArray(items)) return {};
+  if (!Array.isArray(items)) {
+    logger.warn("[gridQuery] filter model senza items:", rawFilter.slice(0, 200));
+    return {};
+  }
+
+  if (items.length > MAX_FILTER_ITEMS) {
+    logger.warn(`[gridQuery] ${items.length} filtri ricevuti, applicati i primi ${MAX_FILTER_ITEMS}`);
+  }
 
   const conditions = items
     .slice(0, MAX_FILTER_ITEMS)
     .filter((item) => {
       const field = (item as { field?: unknown } | null)?.field;
-      return typeof field !== "string" || !excludeFields.includes(field);
+      if (typeof field === "string" && excludeFields.includes(field)) {
+        // Non è un errore del client: è un filtro che questo utente non ha il
+        // diritto di applicare. Va comunque tracciato.
+        logger.warn(`[gridQuery] filtro su '${field}' non consentito a questo utente`);
+        return false;
+      }
+      return true;
     })
     .map(translateItem)
     .filter((c): c is object => c !== null);

@@ -13,6 +13,22 @@ export interface ExerciseChangeDoc {
   updatedAt?: string;
 }
 
+/**
+ * Payload minimo della lista "Modifiche in attesa": solo ciò che la card
+ * mostra davvero. Il dettaglio completo arriva da `GET /pending/:id` quando
+ * l'admin seleziona l'elemento.
+ */
+export interface PendingSummary {
+  exercise: Pick<Exercise, "id" | "type" | "variant">;
+  change: Pick<ExerciseChangeDoc, "user" | "userUpdate" | "updatedAt"> | null;
+  contributors?: string[];
+}
+
+/** Payload minimo della lista "Nuovi esercizi". */
+export type NewExerciseSummary = Pick<Exercise, "id" | "type" | "variant" | "user"> & {
+  createdAt?: string;
+};
+
 export interface PendingItem {
   exercise: Exercise & {
     state: string;
@@ -28,8 +44,13 @@ export interface PendingItem {
   contributors?: string[];
 }
 
+/**
+ * Esercizio da approvare, come arriva dal dettaglio (`GET /:id`): il documento
+ * completo. `state` e `createdAt` sono opzionali perché non fanno parte
+ * dell'interfaccia `Exercise` condivisa col form di inserimento.
+ */
 export type NewExercise = Exercise & {
-  state: string;
+  state?: string;
   createdAt?: string;
 };
 

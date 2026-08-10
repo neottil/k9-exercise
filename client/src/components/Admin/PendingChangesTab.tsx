@@ -16,15 +16,20 @@ import {
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import ExpandLessIcon from "@mui/icons-material/ExpandLess";
 import DataLoader from "../DataLoader";
-import { getPending, approveChange, rejectChange } from "../../api/exercises";
+import { getPending, getPendingDetail, approveChange, rejectChange } from "../../api/exercises";
 import { describeError } from "../../api/apiFetch";
-import type { PendingItem } from "../../interfaces/adminInterfaces";
+import type { PendingItem, PendingSummary } from "../../interfaces/adminInterfaces";
 import ExerciseDiff from "./ExerciseDiff";
 import { useNotification } from "../../contexts/NotificationContext";
 
 const PendingChangesTab = () => {
-  const [items, setItems] = useState<PendingItem[]>([]);
-  const [selected, setSelected] = useState<PendingItem | null>(null);
+  const [items, setItems] = useState<PendingSummary[]>([]);
+  // La lista porta il minimo per disegnare le card; il diff ha bisogno dei
+  // documenti interi, caricati solo quando l'admin apre un elemento.
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [detail, setDetail] = useState<PendingItem | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
   const [listOpen, setListOpen] = useState(true);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
@@ -32,7 +37,7 @@ const PendingChangesTab = () => {
 
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("md"));
-  const { showSuccess, showError } = useNotification();
+  const { showSuccess, showError, showWarning } = useNotification();
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -49,22 +54,43 @@ const PendingChangesTab = () => {
 
   useEffect(() => { load(); }, [load]);
 
-  const removeItem = (id: string) => {
+  const removeItem = useCallback((id: string) => {
     setItems((prev) => prev.filter((i) => i.exercise.id !== id));
-    setSelected((prev) => (prev?.exercise.id === id ? null : prev));
-  };
+    setSelectedId((prev) => (prev === id ? null : prev));
+  }, []);
 
-  const handleSelectItem = (item: PendingItem) => {
-    setSelected(item);
+  const loadDetail = useCallback(async (id: string) => {
+    setDetailLoading(true);
+    setDetailError(null);
+    try {
+      const data = await getPendingDetail(id);
+      if (data === null) {
+        // La lista è più vecchia del database: un altro admin ha già deciso.
+        showWarning("Questa modifica è già stata gestita da un altro amministratore");
+        removeItem(id);
+        return;
+      }
+      setDetail(data);
+    } catch {
+      setDetailError("Impossibile caricare il dettaglio della modifica.");
+    } finally {
+      setDetailLoading(false);
+    }
+  }, [removeItem, showWarning]);
+
+  const handleSelectItem = (item: PendingSummary) => {
+    setSelectedId(item.exercise.id);
+    setDetail(null);
+    loadDetail(item.exercise.id);
     if (isMobile) setListOpen(false);
   };
 
   const handleApprove = async (fieldsToApply: Record<string, unknown>) => {
-    if (!selected) return;
+    if (!selectedId) return;
     setActionLoading(true);
     try {
-      await approveChange(selected.exercise.id, fieldsToApply);
-      removeItem(selected.exercise.id);
+      await approveChange(selectedId, fieldsToApply);
+      removeItem(selectedId);
       showSuccess("Modifica approvata con successo");
     } catch (err) {
       const { message, details } = describeError(err, "Errore durante l'approvazione della modifica");
@@ -75,11 +101,11 @@ const PendingChangesTab = () => {
   };
 
   const handleReject = async () => {
-    if (!selected) return;
+    if (!selectedId) return;
     setActionLoading(true);
     try {
-      await rejectChange(selected.exercise.id);
-      removeItem(selected.exercise.id);
+      await rejectChange(selectedId);
+      removeItem(selectedId);
       showSuccess("Modifica rifiutata");
     } catch (err) {
       const { message, details } = describeError(err, "Errore durante il rifiuto della modifica");
@@ -100,7 +126,7 @@ const PendingChangesTab = () => {
       ) : (
         <>
           {items.map((item) => {
-            const isSelected = selected?.exercise.id === item.exercise.id;
+            const isSelected = selectedId === item.exercise.id;
             // Più nomi quando la proposta è passata per le mani di più utenti:
             // `change.user` da solo mostrerebbe l'ultimo, nascondendo chi
             // l'aveva aperta.
@@ -208,7 +234,7 @@ const PendingChangesTab = () => {
 
       {/* Pannello diff */}
       <Box sx={{ flex: 1, overflow: "hidden", display: "flex", flexDirection: "column", minHeight: 0 }}>
-        {!selected ? (
+        {!selectedId ? (
           <Box sx={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", flexDirection: "column", gap: 1 }}>
             <Typography color="text.secondary" variant="body1">Seleziona un esercizio dalla lista</Typography>
             <Typography color="text.disabled" variant="caption">per visualizzare le modifiche in attesa</Typography>
@@ -217,7 +243,16 @@ const PendingChangesTab = () => {
           <>
             <Divider />
             <Box sx={{ flex: 1, overflow: "hidden" }}>
-              <ExerciseDiff item={selected} onApprove={handleApprove} onReject={handleReject} loading={actionLoading} />
+              <DataLoader
+                loading={detailLoading}
+                error={detailError}
+                onRetry={() => loadDetail(selectedId)}
+                minHeight={300}
+              >
+                {detail && (
+                  <ExerciseDiff item={detail} onApprove={handleApprove} onReject={handleReject} loading={actionLoading} />
+                )}
+              </DataLoader>
             </Box>
           </>
         )}

@@ -975,6 +975,39 @@ nuovo non deve rompere la griglia.
 - **Vince sempre l'ultima richiesta partita.** Filtro, ordinamento e pagina
   generano fetch ravvicinate: un contatore di richiesta scarta le risposte
   arrivate fuori ordine.
+- **Ogni filtro scartato viene loggato a `warn`**, in ogni ambiente. È l'unica
+  traccia che resta di un filtro impostato dall'utente che non ha avuto effetto:
+  senza, un disallineamento tra whitelist e UI si manifesterebbe solo come "il
+  filtro non funziona". Fa eccezione il filtro *incompleto* (operatore scelto,
+  valore non ancora digitato): è uno stato normale della griglia e non viene
+  loggato.
+
+### Fetch lazy del pannello admin
+
+Le due liste admin caricano il **payload minimo** delle card; il documento
+completo arriva solo alla selezione.
+
+| Endpoint | Cosa restituisce |
+|---|---|
+| `GET /pending` | `{ exercise: {id, type, variant}, change: {user, userUpdate, updatedAt}, contributors }` |
+| `GET /pending/:id` | Stessa forma, documenti interi — `change.fields` isolato serve al diff campo per campo |
+| `GET /to-approve` | `{id, type, variant, user, createdAt}` |
+| `GET /:id` | Documento intero, per il form di revisione dei nuovi esercizi |
+
+`GET /pending` costa **due query in tutto**, indipendentemente dal numero di
+elementi: una per gli esercizi, una per le change di tutte le catene aperte
+(`exerciseId: { $in: [...] }`), raggruppate poi in memoria. Una `findOne` per
+esercizio sarebbe una N+1 proprio nell'endpoint che deve essere il più leggero.
+
+> **`GET /pending/:id` può rispondere 404, ed è un caso previsto.** Con il fetch
+> lazy la lista può essere più vecchia del database: un altro admin può aver
+> approvato o rifiutato la stessa modifica nel frattempo. Il client tratta il
+> 404 separatamente dagli errori — mostra "Questa modifica è già stata gestita
+> da un altro amministratore" e toglie la card dalla lista.
+
+> **`GET /:id/changes` non è riusabile per il diff**: restituisce l'esercizio
+> già mergiato con le modifiche in attesa, mentre il pannello admin ha bisogno
+> di `change.fields` separato per confrontare valore attuale e proposto.
 
 ---
 
