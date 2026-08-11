@@ -69,6 +69,11 @@ spec:
               value: "${NOTIFY_RECIPIENTS}"
             - name: DOMAIN
               value: "${DOMAIN}"
+            # Sito WordPress da cui si accede: il job notify ci costruisce il
+            # link delle email (?k9_redirect=1 genera il token e reindirizza
+            # all'app). Stessa Variable usata dal client in k9-client-config.
+            - name: LOGIN_SITE_URL
+              value: "${LOGIN_SITE_URL}"
             - name: MINIO_ENDPOINT
               value: "minio.k9.svc.cluster.local"
             - name: MINIO_PORT

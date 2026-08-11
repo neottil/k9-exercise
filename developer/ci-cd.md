@@ -143,10 +143,10 @@ I secret sono configurati **per environment** (staging / production) in GitHub �
 | Nome | Valore esempio | Descrizione | Usato da |
 |------|---------------|-------------|----------|
 | `VPS_USER` | `deploy` | Utente SSH sul VPS (creato da cloud-init) | `infra`, `build-deploy`, `tag` |
-| `DOMAIN` | `k9.tuodominio.com` | Dominio per ingress e KEDA HTTPScaledObject; letto anche a runtime dal server (env `DOMAIN` del Deployment) per il link nella mail di notifica — lo schema (`http`/`https`) è deciso dal server in base a `NODE_ENV`, non fa parte di questa variabile | `build-deploy`, `tag` (render di `client/k8s/ingress.yaml`, `server/k8s/{ingress,hso,deployment}.yaml`) |
+| `DOMAIN` | `k9.tuodominio.com` | Dominio per ingress e KEDA HTTPScaledObject. Senza schema | `build-deploy`, `tag` (render di `client/k8s/ingress.yaml`, `server/k8s/{ingress,hso,deployment}.yaml`) |
 | `LETSENCRYPT_EMAIL` | `tua@email.com` | Email per la registrazione ACME Let's Encrypt (riceve avvisi di scadenza) | `infra` (render di `k3s/cert-manager/clusterissuer.yaml`) |
 | `ENABLE_WITH_OPERATION_FILTER` | `false` | Feature flag del filtro "con operatività", letto a runtime dal client ⁶ | `build-deploy` / `promote` (deploy-client) |
-| `LOGIN_SITE_URL` | `https://www.k9crosstraining.com` | URL del sito esterno che genera il token di accesso (modalità `token`), letto a runtime dal client ⁶. Includere lo schema `https://` (se manca viene aggiunto automaticamente) | `build-deploy` / `promote` (deploy-client) |
+| `LOGIN_SITE_URL` | `https://www.k9crosstraining.com` | URL del sito esterno che genera il token di accesso (modalità `token`), letto a runtime dal client ⁶ e dal server (link nelle mail di notifica). Includere lo schema `https://` (se manca viene aggiunto automaticamente, sia lato client sia lato server) | `build-deploy` / `promote` (deploy-client **e** deploy-server) |
 | `SMTP_HOST` | `smtp.gmail.com` | Host SMTP per le notifiche email | `build-deploy` (deploy-server), `tag` (deploy-production-server) |
 | `SMTP_PORT` | `587` | Porta SMTP | `build-deploy` (deploy-server), `tag` (deploy-production-server) |
 | `SMTP_USER` | `tuagmail@gmail.com` | Indirizzo email mittente | `build-deploy` (deploy-server), `tag` (deploy-production-server) |

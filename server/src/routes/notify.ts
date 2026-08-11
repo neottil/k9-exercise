@@ -8,7 +8,21 @@ import { logger } from "../utils/logger.js";
 
 const router = Router();
 
-const requireApiKey = (req: Request, res: Response, next: NextFunction): void => {
+/**
+ * URL del sito di login, normalizzato con lo schema.
+ *
+ * La Variable `LOGIN_SITE_URL` è scritta senza protocollo
+ * (`www.istruttori.k9crosstraining.it`): in un `href` di una mail verrebbe
+ * interpretata come path relativo e il link risulterebbe rotto. Stessa
+ * normalizzazione che il client applica in `config/runtime.ts`.
+ */
+const loginSiteUrl = (): string => {
+  const value = (process.env.LOGIN_SITE_URL ?? "").trim();
+  if (!value) return "";
+  return /^[a-z][a-z0-9+.-]*:\/\//i.test(value) ? value : `https://${value}`;
+};
+
+const requireApiKey =(req: Request, res: Response, next: NextFunction): void => {
   const auth = req.headers.authorization;
   const key = auth?.startsWith("Bearer ") ? auth.slice(7) : undefined;
   if (!key || key !== process.env.API_KEY) {
@@ -72,8 +86,12 @@ router.post("/", requireApiKey, async (_req: Request, res: Response): Promise<vo
     if (updatedExercisesCount > 0)
       lines.push(`${updatedExercisesCount} modifiche a esercizi in attesa di approvazione`);
 
-    const scheme = process.env.NODE_ENV === "production" ? "https" : "http";
-    const appUrl = `${process.env.LOGIN_SITE_URL}?k9_redirect=1`;
+    // Il link porta al sito WordPress, non direttamente all'app: `k9_redirect=1`
+    // fa generare il token e reindirizza, quindi chi ha già una sessione attiva
+    // sul sito arriva nell'app autenticato. Non si punta a una pagina interna
+    // (es. /admin): la destinazione la decide il redirect, e chi arriva è
+    // comunque un admin che sa dove andare.
+    const appUrl = `${loginSiteUrl()}?k9_redirect=1`;
     const listHtml = lines.map((l) => `<li>${l}</li>`).join("");
     const listText = lines.map((l) => `  • ${l}`).join("\n");
 
@@ -100,7 +118,7 @@ router.post("/", requireApiKey, async (_req: Request, res: Response): Promise<vo
         "Sono presenti i seguenti elementi in attesa di approvazione:",
         listText,
         "",
-        `Accedi al pannello admin: ${appUrl}/admin`,
+        `Accedi all'app per gestirli: ${appUrl}`,
         "",
         "K9 Cross Training",
       ].join("\n"),
@@ -108,7 +126,7 @@ router.post("/", requireApiKey, async (_req: Request, res: Response): Promise<vo
         "<p>Ciao,</p>",
         "<p>Sono presenti i seguenti elementi in attesa di approvazione:</p>",
         `<ul>${listHtml}</ul>`,
-        `<p>Accedi al <a href="${appUrl}/admin">pannello admin</a> per gestirli.</p>`,
+        `<p><a href="${appUrl}">Accedi all'app</a> per gestirli.</p>`,
         "<p>K9 Cross Training</p>",
       ].join(""),
     });

@@ -50,7 +50,14 @@ Per cambiare la frequenza modificare il campo `schedule` in `k3s/notify/cronjob.
 
 Già documentati nella sezione [Secrets e Variables richiesti](ci-cd.md#secrets-e-variables-richiesti):
 - Secret: `API_KEY`, `SMTP_PASS`
-- Variable: `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `NOTIFY_RECIPIENTS`, `DOMAIN` (usata anche qui per il link nella mail — vedi nota sulla riga `DOMAIN` della tabella)
+- Variable: `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `NOTIFY_RECIPIENTS`, `LOGIN_SITE_URL`
+
+> **Il link nella mail punta al sito WordPress, non all'app.** È
+> `<LOGIN_SITE_URL>?k9_redirect=1`: chi ha già una sessione attiva sul sito
+> ottiene il token e viene reindirizzato nell'app da autenticato, gli altri
+> fanno login lì. Per questo `LOGIN_SITE_URL` è provisionata anche sul
+> Deployment del server, non solo nella ConfigMap del client. Non si punta a una
+> pagina interna (`/admin`): la destinazione la decide il redirect.
 
 ## Test con Bruno
 
