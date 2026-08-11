@@ -65,11 +65,11 @@ const ConsentModal = ({ open = true }: ConsentModalProps) => {
             }
             label={
               <Typography variant="body1" color="text.secondary">
-                Dichiaro di aver letto integralmente, compreso e accettato le Condizioni di utilizzo e conferimento dei contenuti, comprese le disposizioni relative ai requisiti di accesso, al Codice etico, al caricamento dei materiali, alla cessione dei diritti sui contenuti e alla sospensione o disattivazione dell’account.
+                Dichiaro di aver letto integralmente, compreso e accettato le Condizioni di utilizzo e conferimento dei contenuti e, ai sensi degli artt. 1341 e 1342 c.c., approvo specificamente le clausole indicate al paragrafo 12 delle Condizioni.
               </Typography>
             }
           />
-          <Link href="/Condizioni_uso_K9_Cross_Training.pdf" download sx={{ display: "block", ml: 4, mb: 2.5 }}>
+          <Link href="/Condizioni_utilizzo_K9_Exercise_v1.0_11-08-2026.pdf" download sx={{ display: "block", ml: 4, mb: 2.5 }}>
             Scarica le Condizioni di utilizzo (PDF)
           </Link>
 
@@ -91,7 +91,7 @@ const ConsentModal = ({ open = true }: ConsentModalProps) => {
               </Typography>
             }
           />
-          <Link href="/Informativa_privacy_K9_Cross_Training.pdf" download sx={{ display: "block", ml: 4 }}>
+          <Link href="/Informativa_privacy_K9_Exercise_v1.0_11-08-2026.pdf" download sx={{ display: "block", ml: 4 }}>
             Scarica l'Informativa privacy (PDF)
           </Link>
         </>
