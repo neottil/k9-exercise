@@ -187,6 +187,90 @@ kubectl set image deployment/k9-server \
   server=ghcr.io/<owner>/k9-server:1.0.0 -n k9
 ```
 
+## Sospensione servizi
+
+Per spegnere l'app su un ambiente (tutti i comandi vanno lanciati sulla VPS,
+via SSH) senza perdere dati: database su Atlas, immagini sul volume di minIO e
+sessioni su Mongo restano intatti.
+
+> **Perché non basta `minReplicas: 0`.** Il `ScaledObject` del server non è
+> scritto a mano: lo genera l'operatore del KEDA HTTP Add-on a partire
+> dall'`HTTPScaledObject` (`server/k8s/hso.yaml`) e lo riallinea di continuo,
+> quindi una modifica diretta viene riportata a `replicas.min: 1`. E anche con
+> `min: 0` sull'HSO il server non sarebbe spento: KEDA lo scala a zero dopo
+> `scaledownPeriod` senza traffico, ma la prima richiesta a `/api` lo
+> risveglia. Per spegnerlo davvero va rimosso l'HSO.
+
+### Sospendere
+
+```bash
+# 1. CronJob: senza server fallirebbero ad ogni esecuzione (notify ogni 3 ore)
+kubectl patch cronjob k9-notify -n k9 -p '{"spec":{"suspend":true}}'
+kubectl patch cronjob k9-images-gc -n k9 -p '{"spec":{"suspend":true}}'
+
+# 2. Server: prima l'HSO (l'operatore rimuove anche il ScaledObject), poi le repliche
+kubectl delete httpscaledobject k9-server -n k9
+kubectl scale deployment k9-server -n k9 --replicas=0
+
+# 3. Client: Deployment semplice, nessun autoscaler
+kubectl scale deployment k9-client -n k9 --replicas=0
+
+# 4. (Facoltativo) minIO — i dati restano sul PersistentVolume
+kubectl scale statefulset minio -n k9 --replicas=0
+
+# Verifica: deployment/statefulset a 0/0, nessun hso/scaledobject, cronjob SUSPEND=True
+kubectl get deploy,statefulset,hso,scaledobject,cronjob -n k9
+```
+
+Mentre è sospesa, chi apre il sito riceve un errore da Traefik: non c'è una
+pagina di manutenzione.
+
+> **Attenzione: un deploy la riaccende.** Un push su `main`, `feature/*` o
+> `fix/*` avvia `build-deploy.yml`, che riapplica `deployment.yaml`
+> (`replicas: 1`) e `hso.yaml` sull'ambiente staging; `promote.yml` fa lo stesso
+> in produzione. Se l'app deve restare spenta mentre si continua a sviluppare,
+> disabilitare temporaneamente il workflow da GitHub → Actions. CronJob e minIO
+> non vengono toccati dai deploy applicativi; una run di `infra.yml` invece
+> riporta minIO a 1 replica (i CronJob restano sospesi).
+
+### Riattivare
+
+L'ordine è l'inverso: prima le dipendenze (minIO), poi server e client, infine
+autoscaling e CronJob.
+
+```bash
+# 1. minIO (se era stato sospeso) — attendere che sia pronto
+kubectl scale statefulset minio -n k9 --replicas=1
+kubectl rollout status statefulset/minio -n k9
+
+# 2. Server e client
+kubectl scale deployment k9-server k9-client -n k9 --replicas=1
+kubectl rollout status deployment/k9-server -n k9
+kubectl rollout status deployment/k9-client -n k9
+
+# 3. Autoscaling: l'HSO già renderizzato è rimasto sulla VPS dall'ultimo deploy
+kubectl apply -f /opt/k9/k8s/server-hso.yaml
+
+# 4. CronJob
+kubectl patch cronjob k9-notify k9-images-gc -n k9 -p '{"spec":{"suspend":false}}'
+
+# Verifica
+kubectl get deploy,statefulset,hso,cronjob -n k9
+curl -s https://<DOMAIN>/api/auth/me   # 401 "Non autenticato" = server raggiungibile
+```
+
+In alternativa ai passi 2 e 3, un deploy da GitHub (`build-deploy.yml` con
+`force_all` su staging, `promote.yml` in produzione) riporta server, client e
+HSO allo stato dei manifest. Non riattiva però CronJob e minIO, che servono
+comunque con i passi 1 e 4. Una run di `infra.yml` riporta minIO a 1 replica, ma
+**non** toglie la sospensione ai CronJob: i manifest non dichiarano `suspend`, e
+`kubectl apply` non azzera un campo che non compare nel manifest. Il passo 4 va
+sempre eseguito a mano.
+
+> **Se `/opt/k9/k8s/server-hso.yaml` non c'è** (VPS ricreata, cartella pulita),
+> il passo 3 non è eseguibile a mano: il file va renderizzato con `envsubst`
+> dal workflow. Usare il deploy da GitHub.
+
 ## Headlamp Dashboard (accesso locale)
 
 Opzionale — installato dal workflow **Infra** solo se `install_headlamp=true`

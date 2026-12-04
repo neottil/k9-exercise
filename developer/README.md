@@ -33,5 +33,5 @@ serve a trovare il punto giusto.
 |---|---|
 | [Versioning e tag Git](versioning-e-tag.md) | Tag effimeri `<scope>-<branch>-<data>`, promozione a versione reale, pulizia dei tag di build |
 | [CI/CD pipeline](ci-cd.md) | I workflow GitHub Actions, cosa fa ciascuno, secrets e variables richiesti |
-| [Infrastruttura in produzione](infrastruttura.md) | k3s sulla VPS, configurazione, rollback, comandi kubectl utili, Headlamp |
+| [Infrastruttura in produzione](infrastruttura.md) | k3s sulla VPS, configurazione, rollback, sospensione e riattivazione dei servizi, comandi kubectl utili, Headlamp |
 | [Comandi pulizia registry git](pulizia-registry.md) | Rimozione manuale delle immagini GHCR rimaste senza tag |
